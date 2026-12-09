@@ -45,3 +45,8 @@ create policy "own subscriptions" on public.push_subscriptions for all
 drop policy if exists "own reminders" on public.reminders;
 create policy "own reminders" on public.reminders for all
   using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Zugriffsrechte (neue Supabase-Projekte vergeben diese nicht mehr automatisch)
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.profiles, public.reminders, public.push_subscriptions to authenticated;
+grant all on public.profiles, public.reminders, public.push_subscriptions to service_role;
