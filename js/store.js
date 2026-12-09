@@ -43,7 +43,8 @@ function germanError(err) {
   if (/Email not confirmed/i.test(m)) return 'Bitte bestätige zuerst deine E-Mail (Link im Postfach).';
   if (/already registered|already exists/i.test(m)) return 'Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.';
   if (/Password should be at least/i.test(m)) return 'Das Passwort muss mindestens 6 Zeichen haben.';
-  if (/rate limit/i.test(m)) return 'Zu viele Versuche. Bitte in ein paar Minuten noch einmal.';
+  if (/email rate limit/i.test(m)) return 'Der kostenlose Mail-Versand der App ist gerade ausgelastet (nur 2 Bestätigungs-Mails pro Stunde für alle zusammen). Das liegt nicht an dir. Bitte in einer Stunde noch einmal versuchen oder dem App-Betreiber Bescheid geben.';
+  if (/rate limit|too many/i.test(m)) return 'Zu viele Anfragen kurz hintereinander. Bitte in ein paar Minuten noch einmal.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Keine Verbindung zum Server. Bist du online?';
   return m || 'Unbekannter Fehler';
 }
