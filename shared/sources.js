@@ -10,7 +10,10 @@ async function getJson(url, { timeoutMs = 20000 } = {}) {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
-    const r = await fetch(url, { signal: ctrl?.signal, headers: { Accept: 'application/json' } });
+    const headers = { Accept: 'application/json' };
+    // In Node (täglicher Lauf) einen erkennbaren Absender mitschicken; im Browser nicht (würde CORS-Vorabfragen auslösen)
+    if (typeof window === 'undefined') headers['User-Agent'] = 'sport-tv-plan/1.0 (+https://github.com/Adto-05/sport-tv-plan)';
+    const r = await fetch(url, { signal: ctrl?.signal, headers });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return await r.json();
   } finally {

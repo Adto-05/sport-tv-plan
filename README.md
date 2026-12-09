@@ -12,7 +12,7 @@ Supabase Free (Konten, gespeicherte Einstellungen).
 
 | Teil | Wie | Wann |
 |---|---|---|
-| Termine | `scripts/build-data.mjs` lädt aus ESPN, Jolpica (Formel 1), OpenLigaDB (3. Liga), IBU (Biathlon), TheSportsDB | täglich ca. 4:15 Uhr + bei jedem Update |
+| Termine | `scripts/build-data.mjs` lädt aus ESPN, Jolpica (Formel 1), OpenLigaDB (3. Liga), TheSportsDB | täglich ca. 4:15 Uhr + bei jedem Update |
 | Aktualisieren-Knopf | lädt die neuste Datei und holt deine Favoriten-Ligen live von ESPN/Jolpica | wenn du drückst |
 | Sender DE/AT/CH | Rechte-Tabelle `shared/rights.js` (Saison 2026/27) mit festen Sendeplätzen | – |
 | Sender USA | direkt pro Spiel aus ESPN | – |
@@ -22,7 +22,7 @@ Supabase Free (Konten, gespeicherte Einstellungen).
 - Für Deutschland/Österreich/Schweiz gibt es **keine kostenlose Schnittstelle**, die pro Spiel den Sender
   nennt. Die App zeigt deshalb, wer die Rechte für den jeweiligen Sendeplatz hat (z. B. Bundesliga
   Samstag 15:30 → Sky Einzelspiel + DAZN Konferenz). „teilw.“ heißt: Der Sender zeigt nur einige Spiele.
-- **Ski alpin, Skispringen, Langlauf**: keine kostenlose Datenquelle → nur Link zum FIS-Kalender.
+- **Biathlon, Ski alpin, Skispringen, Langlauf**: keine kostenlose Datenquelle → nur Link zum FIS-Kalender.
 - **Handball, Darts, DEL, BBL, MotoGP, Volleyball, Radsport, Snooker** kommen von TheSportsDB. Der
   Gratis-Zugang liefert nur **3 Termine pro Tag und Sportart** → lückenhaft.
 - GitHub startet die Erinnerungen manchmal ein paar Minuten zu spät.

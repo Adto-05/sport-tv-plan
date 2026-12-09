@@ -90,7 +90,7 @@ export const LEAGUES = [
   { id: 'wta', sport: 'tennis', name: 'WTA (Damen)', country: 'INT', source: espn('tennis/wta') },
 
   // Wintersport
-  { id: 'biathlon', sport: 'wintersport', name: 'Biathlon-Weltcup', country: 'INT', source: { type: 'ibu' } },
+  { id: 'biathlon', sport: 'wintersport', name: 'Biathlon-Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.biathlonresults.com/' } },
   { id: 'skialpin', sport: 'wintersport', name: 'Ski alpin Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/alpine-skiing/calendar-results.html' } },
   { id: 'skispringen', sport: 'wintersport', name: 'Skispringen Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/ski-jumping/calendar-results.html' } },
   { id: 'langlauf', sport: 'wintersport', name: 'Langlauf Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/cross-country/calendar-results.html' } },
