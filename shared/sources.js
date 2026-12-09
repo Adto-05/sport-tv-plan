@@ -262,11 +262,19 @@ export function parseFisEvent(html) {
   const out = [];
   for (const chunk of html.split('<div class="table-row').slice(1)) {
     const raceId = chunk.match(/raceid=(\d+)/)?.[1];
-    const iso = chunk.match(/data-iso-date="([^"]+)"/)?.[1];
-    if (!raceId || !iso) continue;
+    let iso = chunk.match(/data-iso-date="([^"]+)"/)?.[1];
+    let timeUnknown = false;
+    if (!iso) {
+      // Manche Sportarten (z. B. Skispringen) haben im Kalender nur das Datum, keine Uhrzeit
+      const date = chunk.match(/data-date="(\d{4}-\d{2}-\d{2})"/)?.[1];
+      if (!date) continue;
+      iso = `${date}T08:00:00Z`;
+      timeUnknown = true;
+    }
+    if (!raceId) continue;
     const text = segments('<x ' + chunk).join(' ');
     const m = text.match(/\b\d{4} (.+?) \1 ([A-Z]{2,4}) ([MWLXA])\b/) || text.match(/\b\d{4} (.+?) ([A-Z]{2,4}) ([MWLXA])\b/);
-    out.push({ raceId, iso, discipline: m?.[1] || '', category: m?.[2] || '', gender: m?.[3] || '', cancelled: /title="Cancelled"/.test(chunk) });
+    out.push({ raceId, iso, timeUnknown, discipline: m?.[1] || '', category: m?.[2] || '', gender: m?.[3] || '', cancelled: /title="Cancelled"/.test(chunk) });
   }
   return out;
 }
@@ -281,7 +289,8 @@ const FIS_DISC_DE = [
 function fisDiscipline(d) {
   const hit = FIS_DISC_DE.find(([re]) => re.test(d));
   const de = hit ? d.replace(hit[0], hit[1]) : d;
-  return de.replace(/\bFree\b/, 'Freistil').replace(/\bClassic\b/, 'klassisch');
+  return de.replace(/\bFree\b/, 'Freistil').replace(/\bClassic\b/, 'klassisch').replace(/Qualification/, 'Qualifikation')
+    .replace(/^Individual (?=Großschanze|Normalschanze|Skifliegen)/, '').replace(/^Team (Großschanze|Normalschanze|Skifliegen)/, 'Team $1');
 }
 
 let fisLast = 0;
@@ -322,6 +331,7 @@ async function fetchFis(league, from, to) {
         start: iso,
         status: Date.parse(iso) < Date.now() - 3 * 3600000 ? 'post' : 'pre',
         venue: [e.place, e.nation].filter(Boolean).join(', '),
+        timeUnknown: r.timeUnknown || undefined,
         tv: [],
         src: 'fis',
       });

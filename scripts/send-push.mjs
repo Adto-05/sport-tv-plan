@@ -42,7 +42,8 @@ const fmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: 
 for (const r of due) {
   const mins = Math.round((Date.parse(r.start_at) - now) / 60000);
   const when = mins > 0 ? `in ${mins} Min. (${fmt.format(new Date(r.start_at))} Uhr)` : `läuft seit ${fmt.format(new Date(r.start_at))} Uhr`;
-  const payload = JSON.stringify({ title: r.title, body: `Beginnt ${when}${r.info ? ' · ' + r.info : ''}`, tag: r.event_id, url: './' });
+  const body = /Uhrzeit noch offen/.test(r.info || '') ? `Heute · ${r.info}` : `Beginnt ${when}${r.info ? ' · ' + r.info : ''}`;
+  const payload = JSON.stringify({ title: r.title, body, tag: r.event_id, url: './' });
   const mine = subs.filter((s) => s.user_id === r.user_id);
   for (const s of mine) {
     try {

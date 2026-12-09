@@ -334,7 +334,7 @@ function renderPlan() {
     const open = state.expanded.has(ev.id);
     html += `
       <article class="ev av-${av} ${past ? 'past' : ''}" data-id="${esc(ev.id)}">
-        <div class="ev-time">${timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
+        <div class="ev-time">${ev.timeUnknown ? '<span class="small muted">Zeit<br>offen</span>' : timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
         <div>
           <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
           <div class="ev-title">${esc(ev.title)}</div>
@@ -354,7 +354,7 @@ function renderDetails(ev, bcs) {
   const r = RIGHTS[ev.league];
   const src = SOURCE_LABEL[LEAGUE_BY_ID[ev.league]?.source.type] || ev.src;
   return `<div class="ev-details">
-    <div><b>${fullFmt.format(new Date(ev.start))} Uhr</b> (deine Ortszeit)</div>
+    <div><b>${ev.timeUnknown ? dayFmt.format(new Date(ev.start)) + ', Uhrzeit laut Veranstalter noch offen' : fullFmt.format(new Date(ev.start)) + ' Uhr'}</b>${ev.timeUnknown ? '' : ' (deine Ortszeit)'}</div>
     ${bcs.length ? `<ul>${bcs.map((b) => `<li>${FLAG[b.c] || ''} <b>${esc(b.name)}</b>${b.partial ? ' (nur ein Teil der Spiele)' : ''}: ${esc(b.note)}${b.origin === 'rights' ? ' <span class="tag">laut Rechtevergabe</span>' : ' <span class="tag good">laut Datenquelle</span>'}</li>`).join('')}</ul>` : '<p>Für diesen Wettbewerb habe ich keine verlässliche Senderinfo gefunden.</p>'}
     <div class="small muted">Termin-Quelle: ${esc(src)}${r?.sources?.length ? ' · Rechte-Quellen: ' + r.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') : ''}</div>
     <div class="small muted">„Laut Rechtevergabe“ heißt: Der Sender hat die Rechte für diesen Sendeplatz. Kurzfristige Änderungen sind möglich.</div>
@@ -589,7 +589,9 @@ async function toggleReminder(id) {
       const mine = bcs.filter((b) => state.settings.services.includes(b.svc));
       const info = (mine.length ? mine : bcs.filter((b) => b.c === 'DE')).map((b) => b.name).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(' / ');
       const league = LEAGUE_BY_ID[ev.league]?.name || '';
-      const r = { event_id: id, title: `${league}: ${ev.title}`.slice(0, 200), start_at: ev.start, info, lead_minutes: state.settings.leadMinutes };
+      const r = ev.timeUnknown
+        ? { event_id: id, title: `${league}: ${ev.title}`.slice(0, 200), start_at: ev.start, info: ['Uhrzeit noch offen', info].filter(Boolean).join(' · '), lead_minutes: 0 }
+        : { event_id: id, title: `${league}: ${ev.title}`.slice(0, 200), start_at: ev.start, info, lead_minutes: state.settings.leadMinutes };
       await store.addReminder(r);
       state.reminders.set(id, r);
       const ps = pushSupport();
