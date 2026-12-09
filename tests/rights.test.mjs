@@ -70,3 +70,26 @@ test('ESPN-Event normalisieren', () => {
   assert.deepEqual(e.tv, [{ c: 'US', n: 'Prime Video' }]);
   assert.equal(e.start, '2026-12-11T01:15:00.000Z');
 });
+
+test('IHF-Tagesseite lesen (Ortszeit -> UTC)', async () => {
+  const { parseIhfDay } = await import('../shared/sources.js');
+  const html = `<div class="matchDetails x" data-ihf-competitions-match-id="123"><div class="groupName">Group A</div>
+  <p class="arena small">LANXESS arena, Köln</p><a class="black-color" href="#">Germany</a><a class="black-color" href="#">Poland</a>
+  <time datetime="2027-01-13T18:00:00Z">18:00</time></div>`;
+  const [m] = parseIhfDay(html, 1);
+  assert.equal(m.id, '123');
+  assert.equal(m.start, '2027-01-13T17:00:00.000Z');
+  assert.equal(m.home, 'Germany');
+  assert.equal(m.away, 'Poland');
+  assert.equal(m.group, 'Group A');
+});
+
+test('EHF-Spiel normalisieren und Rechte für Deutschland-Spiel', async () => {
+  const { normalizeEhf } = await import('../shared/sources.js');
+  const { rightsFor } = await import('../shared/rights.js');
+  const ev = normalizeEhf(LEAGUE_BY_ID.hemw26, { matchID: 9, venue: { date: { utc: '2026-12-10T17:00:00Z' }, hasTime: true, place: { cityName: 'Basel' } },
+    homeTeam: { team: { fullName: 'Germany' } }, guestTeam: { team: { fullName: 'Norway' } }, phase: { name: 'Main Round' } });
+  assert.equal(ev.title, 'Germany – Norway');
+  const svcs = rightsFor(ev).map((r) => r.svc);
+  assert.ok(svcs.includes('ard') && svcs.includes('dyn') && svcs.includes('prosieben'));
+});

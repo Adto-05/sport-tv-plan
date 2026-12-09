@@ -28,6 +28,8 @@ const SRC = {
   del: 'https://www.telekom.com/de/newsroom/aktuelles/medieninformationen/2022/05/magentasport-telekom-sichert-sich-del-medienrechte-bis-2027-28',
   biathlon: 'https://www.zdfheute.de/sport/biathlon-weiter-zdf-100.html',
   dynVolley: 'https://www.netzwelt.de/dyn/dyn-volleyball.html',
+  hemw26: 'https://ran.joyn.de/sports/handball/em-frauen/handball-em2026-alle-spiele-der-deutschen-frauen-im-free-tv-und-joyn-stream-die-wichtigsten-infos-im-ueberblick-222829',
+  hwm27: 'https://ran.joyn.de/sports/handball/wm/handball-wm2027-alle-deutschland-spiele-im-free-tv-und-joyn-stream-die-wichtigsten-informationen-zum-heimturnier-222886',
 };
 
 export const RIGHTS = {
@@ -301,6 +303,51 @@ export const RIGHTS = {
   },
   radsport: { sources: [SRC.daznR], entries: [{ c: 'DE', svc: 'eurosport', partial: true, note: 'große Rundfahrten (Tour, Giro, Vuelta)' }] },
   snooker: { sources: [], entries: [{ c: 'DE', svc: 'eurosport', partial: true, note: 'große Snooker-Turniere' }] },
+  // --- Welt- und Europameisterschaften, Frauen-Wettbewerbe
+  hemw26: {
+    sources: [SRC.hemw26],
+    entries: [
+      { c: 'DE', svc: 'ard', partial: true, note: 'Spiele der deutschen Frauen (ARD/ZDF im Wechsel)', when: { name: 'Germany|Deutschland' } },
+      { c: 'DE', svc: 'zdf', partial: true, note: 'Spiele der deutschen Frauen (ARD/ZDF im Wechsel)', when: { name: 'Germany|Deutschland' } },
+      { c: 'DE', svc: 'prosieben', note: 'Joyn-Stream der Deutschland-Spiele (kostenlos)', when: { name: 'Germany|Deutschland' } },
+      { c: 'DE', svc: 'dyn', note: 'alle 65 Spiele' },
+    ],
+  },
+  hwm27: {
+    sources: [SRC.hwm27],
+    entries: [
+      { c: 'DE', svc: 'prosieben', note: 'ProSieben/Joyn: alle Deutschland-Spiele', when: { name: 'Germany|Deutschland' } },
+      { c: 'DE', svc: 'prosieben', partial: true, note: 'ausgewählte weitere Spiele inkl. Finale', when: { notName: 'Germany|Deutschland' } },
+      { c: 'DE', svc: 'dyn', note: 'alle Spiele' },
+    ],
+  },
+  pdcwm: {
+    sources: [SRC.ranDarts, SRC.daznR],
+    entries: [
+      { c: 'DE', svc: 'prosieben', note: 'Darts-WM frei bei ProSieben/Joyn' },
+      { c: 'DE', svc: 'dazn', note: 'alle Sessions' },
+    ],
+  },
+  ffb1: {
+    sources: [SRC.dslFb],
+    entries: [
+      { c: 'DE', svc: 'magenta', note: 'alle Spiele' },
+      { c: 'DE', svc: 'dazn', partial: true, note: 'ausgewählte Spiele' },
+      { c: 'DE', svc: 'ard', partial: true, note: 'einzelne Topspiele' },
+    ],
+  },
+  dfbteamf: { sources: [SRC.dslFb], entries: [{ c: 'DE', svc: 'ard', partial: true, note: 'ARD/ZDF im Wechsel' }, { c: 'DE', svc: 'zdf', partial: true, note: 'ARD/ZDF im Wechsel' }] },
+  dfbpokalf: { sources: [SRC.dslFb], entries: [{ c: 'DE', svc: 'ard', partial: true, note: 'ab Halbfinale/Finale' }, { c: 'DE', svc: 'zdf', partial: true, note: 'einzelne Spiele' }] },
+  dfbteam: {
+    sources: [SRC.dslFb],
+    entries: [
+      { c: 'DE', svc: 'rtl', partial: true, note: 'je nach Wettbewerb (Quali/Testspiele)' },
+      { c: 'DE', svc: 'ard', partial: true, note: 'je nach Wettbewerb (Nations League/Turniere)' },
+      { c: 'DE', svc: 'zdf', partial: true, note: 'je nach Wettbewerb (Nations League/Turniere)' },
+    ],
+  },
+  wwc: { sources: [SRC.dslFb], entries: [{ c: 'DE', svc: 'ard', partial: true, note: 'bisher ARD/ZDF' }, { c: 'DE', svc: 'zdf', partial: true, note: 'bisher ARD/ZDF' }] },
+  weuro: { sources: [SRC.dslFb], entries: [{ c: 'DE', svc: 'ard', partial: true, note: 'bisher ARD/ZDF' }, { c: 'DE', svc: 'zdf', partial: true, note: 'bisher ARD/ZDF' }] },
 };
 
 // --- Auswertung -----------------------------------------------------------

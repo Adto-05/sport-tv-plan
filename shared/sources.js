@@ -143,7 +143,7 @@ async function fetchJolpica(league, from, to) {
 // ---------------------------------------------------------------- OpenLigaDB
 async function fetchOpenLiga(league, from, to) {
   const now = new Date(from + DAY);
-  const season = now.getUTCMonth() >= 6 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+  const season = league.source.season ?? (now.getUTCMonth() >= 6 ? now.getUTCFullYear() : now.getUTCFullYear() - 1);
   const j = await getJson(`https://api.openligadb.de/getmatchdata/${league.source.key}/${season}`);
   const out = [];
   for (const m of j || []) {
@@ -397,8 +397,122 @@ export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 3000
   return { events: out, status };
 }
 
+// ---------------------------------------------------------------- EHF (Handball-EM)
+// Offizielle Turnierseite (eurohandball.com) liefert den Spielplan als JSON.
+function overlap(source, from, to) {
+  const a = Math.max(from, Date.parse(source.from + 'T00:00:00Z') - DAY);
+  const b = Math.min(to, Date.parse(source.to + 'T23:59:59Z') + DAY);
+  return a <= b ? { a, b } : null;
+}
+
+export function normalizeEhf(league, m) {
+  const iso = m?.venue?.date?.utc;
+  if (!iso || !m.matchID) return null;
+  const home = m.homeTeam?.team?.fullName || m.homeTeam?.team?.name || '';
+  const away = m.guestTeam?.team?.fullName || m.guestTeam?.team?.name || '';
+  const start = new Date(/Z|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z').toISOString();
+  return {
+    id: `ehf:${m.matchID}`,
+    league: league.id,
+    sport: league.sport,
+    title: home && away ? `${home} – ${away}` : league.name,
+    subtitle: [m.phase?.name, m.round?.name].filter(Boolean).join(' · '),
+    home,
+    away,
+    start,
+    status: m.isFinished ? 'post' : m.isLive ? 'in' : 'pre',
+    venue: [m.venue?.place?.hallName, m.venue?.place?.cityName].filter(Boolean).join(', '),
+    timeUnknown: m.venue?.hasTime === false ? true : undefined,
+    tv: [],
+    src: 'ehf',
+  };
+}
+
+function ehfList(j) {
+  return j?.matches || j?.items || j?.data?.matches || (Array.isArray(j) ? j : []);
+}
+
+async function fetchEhf(league, from, to) {
+  const s = league.source;
+  if (!overlap(s, from, to)) return [];
+  const q = `contentId=${s.contentId}&competitionId=${encodeURIComponent(s.competitionId)}`;
+  const seen = new Map();
+  let j = await getJson(`${s.host}/umbraco/api/competitionmatchesapi/GetInitMatches?${q}`);
+  for (let page = 0; page < 12; page++) {
+    const list = ehfList(j);
+    let added = 0;
+    for (const m of list) if (m?.matchID && !seen.has(m.matchID)) { seen.set(m.matchID, m); added++; }
+    if (!j?.hasFutureMatches || !added) break;
+    const newest = [...seen.values()].sort((x, y) => Date.parse(y.venue?.date?.utc || 0) - Date.parse(x.venue?.date?.utc || 0))[0];
+    await sleep(500);
+    j = await getJson(`${s.host}/umbraco/api/competitionmatchesapi/GetMatches?${q}&matchId=${newest.matchID}&futureMatches=true`);
+  }
+  const out = [];
+  for (const m of seen.values()) {
+    const ev = normalizeEhf(league, m);
+    if (ev && inWindow(ev.start, from, to)) out.push(ev);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- IHF (Handball-WM)
+// ihf.info hat keine offene Schnittstelle; die Tages-Spielpläne sind normale HTML-Seiten.
+const stripTags = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&#x27;/g, "'").replace(/\s+/g, ' ').trim();
+
+export function parseIhfDay(html, tzOffset = 1) {
+  const out = [];
+  const parts = html.split(/class="matchDetails/).slice(1);
+  for (const p of parts) {
+    const id = p.match(/data-ihf-competitions-match-id="(\d+)"/)?.[1];
+    const dt = p.match(/<time[^>]*datetime="([^"]+)"/)?.[1];
+    if (!id || !dt) continue;
+    const teams = [...p.matchAll(/<a[^>]*class="black-color[^"]*"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => stripTags(m[1])).filter(Boolean);
+    const group = p.match(/class="groupName[^"]*"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+    const arena = p.match(/<p class="arena[^"]*"[^>]*>([\s\S]*?)<\/p>/)?.[1];
+    // Die Seite schreibt Ortszeit mit "Z" dahinter: Versatz abziehen.
+    const local = Date.parse(dt.replace(/Z$/, '') + 'Z');
+    if (!Number.isFinite(local)) continue;
+    out.push({ id, start: new Date(local - tzOffset * 3600000).toISOString(), home: teams[0] || '', away: teams[1] || '', group: group ? stripTags(group) : '', arena: arena ? stripTags(arena) : '' });
+  }
+  return out;
+}
+
+async function fetchIhf(league, from, to) {
+  const s = league.source;
+  const o = overlap(s, from, to);
+  if (!o) return [];
+  const out = [];
+  const seen = new Set();
+  for (let d = Date.parse(s.from + 'T00:00:00Z'); d <= Date.parse(s.to + 'T00:00:00Z'); d += DAY) {
+    if (d < o.a - DAY || d > o.b) continue;
+    const r = await fetch(`${s.base}/matches/${ymd(new Date(d))}`, { headers: { Accept: 'text/html', 'User-Agent': 'sport-tv-plan/1.0 (+https://github.com/Adto-05/sport-tv-plan)' } });
+    if (r.status === 404) continue;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    for (const m of parseIhfDay(await r.text(), s.tzOffset ?? 1)) {
+      if (seen.has(m.id) || !inWindow(m.start, from, to)) continue;
+      seen.add(m.id);
+      out.push({
+        id: `ihf:${m.id}`,
+        league: league.id,
+        sport: league.sport,
+        title: m.home && m.away ? `${m.home} – ${m.away}` : league.name,
+        subtitle: m.group,
+        home: m.home,
+        away: m.away,
+        start: m.start,
+        status: Date.parse(m.start) < Date.now() - 2 * 3600000 ? 'post' : 'pre',
+        venue: m.arena,
+        tv: [],
+        src: 'ihf',
+      });
+    }
+    await sleep(1000);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- Einstieg
-const ADAPTERS = { espn: fetchEspn, jolpica: fetchJolpica, openliga: fetchOpenLiga, ibu: fetchIbu, fis: fetchFis };
+const ADAPTERS = { espn: fetchEspn, jolpica: fetchJolpica, openliga: fetchOpenLiga, ibu: fetchIbu, fis: fetchFis, ehf: fetchEhf, ihf: fetchIhf };
 
 // Holt die Termine eines einzelnen Wettbewerbs (nicht TheSportsDB, das läuft gesammelt).
 export async function fetchLeague(leagueId, from, to) {
