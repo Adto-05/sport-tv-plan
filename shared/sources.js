@@ -64,9 +64,31 @@ export function normalizeEspn(league, e) {
     start: new Date(e.date).toISOString(),
     status: e.status?.type?.state || 'pre',
     venue: comp.venue?.fullName || '',
+    ...espnScore(comp, e.status),
     tv: dedupeTv(tv),
     src: 'espn',
   };
+}
+
+// Spielstand und Spielzeit (nur bei laufenden oder beendeten Spielen mit zwei Teams)
+function espnScore(comp, status) {
+  const st = status?.type?.state;
+  if (st !== 'in' && st !== 'post') return {};
+  const h = comp.competitors?.find((c) => c.homeAway === 'home');
+  const a = comp.competitors?.find((c) => c.homeAway === 'away');
+  const out = {};
+  if (h && a && h.score != null && a.score != null && h.score !== '' && a.score !== '') out.score = { h: String(h.score), a: String(a.score) };
+  if (st === 'in') out.clock = espnClock(status);
+  return out;
+}
+
+function espnClock(status) {
+  const t = status?.type || {};
+  const d = t.shortDetail || t.detail || '';
+  if (/halftime|^HT$/i.test(d) || t.name === 'STATUS_HALFTIME') return 'Halbzeit';
+  if (/end of/i.test(d)) return d.replace(/End of (\d+)\w*/i, 'Ende $1.').replace(/Quarter|Qtr/i, 'Viertel').replace(/Period/i, 'Drittel').replace(/Inning/i, 'Inning');
+  return d.replace(/^(\d+)(?:st|nd|rd|th) (Quarter|Qtr)/i, '$1. Viertel').replace(/\bQ(\d)\b/, '$1. V.').replace(/(\d)(?:st|nd|rd|th) Period/i, '$1. Drittel')
+    .replace(/(\d)(?:st|nd|rd|th) Half/i, '$1. Halbzeit').replace(/Top (\d+)\w*/i, '$1. Inning ▲').replace(/Bot(?:tom)? (\d+)\w*/i, '$1. Inning ▼').replace(/Overtime|\bOT\b/i, 'Verlängerung');
 }
 
 function dedupeTv(tv) {
@@ -160,7 +182,7 @@ async function fetchOpenLiga(league, from, to) {
       home,
       away,
       start: new Date(iso).toISOString(),
-      status: m.matchIsFinished ? 'post' : 'pre',
+      ...openLigaScore(m, iso),
       venue: m.location?.locationStadium || '',
       tv: [],
       src: 'openliga',
@@ -168,6 +190,59 @@ async function fetchOpenLiga(league, from, to) {
   }
   return out;
 }
+
+export function openLigaScore(m, iso = m.matchDateTimeUTC, now = Date.now()) {
+  const t = Date.parse(iso);
+  const started = t <= now;
+  const status = m.matchIsFinished ? 'post' : started && now - t < 3 * 3600000 ? 'in' : started ? 'post' : 'pre';
+  if (status === 'pre') return { status };
+  let score = null;
+  const res = [...(m.matchResults || [])].sort((x, y) => (y.resultOrderID || 0) - (x.resultOrderID || 0));
+  const end = res.find((r) => r.resultTypeID === 2) || res[0];
+  if (end) score = { h: String(end.pointsTeam1), a: String(end.pointsTeam2) };
+  const goals = (m.goals || []).filter((g) => g.scoreTeam1 != null);
+  const last = goals.sort((x, y) => (x.scoreTeam1 + x.scoreTeam2) - (y.scoreTeam1 + y.scoreTeam2)).at(-1);
+  if (last && (!score || last.scoreTeam1 + last.scoreTeam2 > +score.h + +score.a)) score = { h: String(last.scoreTeam1), a: String(last.scoreTeam2) };
+  if (!score && status === 'in') score = { h: '0', a: '0' };
+  const out = { status };
+  if (score) out.score = score;
+  if (status === 'in') out.clock = 'läuft';
+  return out;
+}
+
+// Nur laufende/gleich beginnende Spiele frisch holen (für den Live-Stand beim Öffnen der App)
+export async function fetchLeagueLive(leagueId, now = Date.now()) {
+  const league = LEAGUE_BY_ID[leagueId];
+  if (!league) return null;
+  const from = now - 5 * 3600000;
+  const to = now + 3 * 3600000;
+  if (league.source.type === 'espn') {
+    const days = [...new Set([ymd(new Date(from)), ymd(new Date(now)), ymd(new Date(to))])].map((d) => d.replace(/-/g, ''));
+    const out = [];
+    for (const d of days) {
+      const j = await getJson(`https://site.api.espn.com/apis/site/v2/sports/${league.source.path}/scoreboard?dates=${d}&limit=200`);
+      for (const e of j.events || []) if (inWindow(e.date, from, to)) out.push(normalizeEspn(league, e));
+    }
+    return out;
+  }
+  if (league.source.type === 'openliga') {
+    // aktueller Spieltag der Liga (klein und schnell)
+    const j = await getJson(`https://api.openligadb.de/getmatchdata/${league.source.key}`);
+    const out = [];
+    for (const m of j || []) {
+      const iso = m.matchDateTimeUTC || m.matchDateTime;
+      if (!iso || !inWindow(iso, from, to)) continue;
+      const home = m.team1?.teamName || '';
+      const away = m.team2?.teamName || '';
+      out.push({ id: `oldb:${league.id}:${m.matchID}`, league: league.id, sport: league.sport, title: `${home} – ${away}`, subtitle: m.group?.groupName || '',
+        home, away, start: new Date(iso).toISOString(), ...openLigaScore(m, iso, now), venue: m.location?.locationStadium || '', tv: [], src: 'openliga' });
+    }
+    return out;
+  }
+  return null;
+}
+
+export const LIVE_SOURCES = new Set(['espn', 'openliga']);
 
 // ---------------------------------------------------------------- Biathlon (IBU)
 // Öffentliche Schnittstelle, die auch der offizielle Kalender auf biathlonworld.com nutzt.
@@ -528,7 +603,7 @@ export async function fetchLeague(leagueId, from, to) {
 }
 
 // Welche Quellen der Browser direkt abfragen darf (CORS erlaubt, getestet).
-export const BROWSER_SOURCES = new Set(['espn', 'jolpica', 'ibu']);
+export const BROWSER_SOURCES = new Set(['espn', 'jolpica', 'ibu', 'openliga']);
 
 export function defaultWindow(now = Date.now()) {
   return { from: now - DAY, to: now + 21 * DAY };

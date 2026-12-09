@@ -93,3 +93,15 @@ test('EHF-Spiel normalisieren und Rechte für Deutschland-Spiel', async () => {
   const svcs = rightsFor(ev).map((r) => r.svc);
   assert.ok(svcs.includes('ard') && svcs.includes('dyn') && svcs.includes('prosieben'));
 });
+
+test('Live-Stand aus OpenLigaDB und ESPN', async () => {
+  const { openLigaScore, normalizeEspn } = await import('../shared/sources.js');
+  const now = Date.parse('2026-12-12T15:10:00Z');
+  const m = { matchIsFinished: false, matchResults: [{ resultTypeID: 1, resultOrderID: 1, pointsTeam1: 1, pointsTeam2: 0 }], goals: [{ scoreTeam1: 1, scoreTeam2: 0 }, { scoreTeam1: 1, scoreTeam2: 1 }, { scoreTeam1: 2, scoreTeam2: 1 }] };
+  assert.deepEqual(openLigaScore(m, '2026-12-12T14:30:00Z', now), { status: 'in', score: { h: '2', a: '1' }, clock: 'läuft' });
+  assert.deepEqual(openLigaScore({ matchIsFinished: false }, '2026-12-12T17:30:00Z', now), { status: 'pre' });
+  const e = normalizeEspn(LEAGUE_BY_ID.ucl, { id: '5', date: '2026-12-09T17:45Z', status: { type: { state: 'in', shortDetail: "20'" } },
+    competitions: [{ competitors: [{ homeAway: 'home', score: '0', team: { displayName: 'Real Betis' } }, { homeAway: 'away', score: '1', team: { displayName: 'Como' } }] }] });
+  assert.deepEqual(e.score, { h: '0', a: '1' });
+  assert.equal(e.clock, "20'");
+});

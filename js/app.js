@@ -4,7 +4,7 @@ import { SPORTS, LEAGUES, SPORT_BY_ID, LEAGUE_BY_ID, SOURCE_LABEL } from '../sha
 import { SERVICES, COUNTRIES, SERVICE_BY_ID } from '../shared/services.js';
 import { RIGHTS } from '../shared/rights.js';
 import { broadcastsFor, availability } from '../shared/broadcast.js';
-import { fetchLeague, BROWSER_SOURCES, defaultWindow } from '../shared/sources.js';
+import { fetchLeague, fetchLeagueLive, BROWSER_SOURCES, LIVE_SOURCES, defaultWindow } from '../shared/sources.js';
 
 // ------------------------------------------------------------------ Hilfen
 const $ = (s, el = document) => el.querySelector(s);
@@ -109,6 +109,72 @@ async function liveRefresh() {
   return { ok, failed, total: ids.length };
 }
 
+// ------------------------------------------------------------------ Live-Spielstände
+// Beim Öffnen und danach jede Minute: nur Ligen mit gerade laufenden oder gleich beginnenden Spielen.
+function liveCandidates(now = Date.now()) {
+  const favs = new Set(favLeagueIds());
+  for (const r of state.reminders.values()) if (r?.league) favs.add(r.league);
+  const ids = new Set();
+  for (const ev of state.data.events) {
+    if (ev.status === 'post') continue;
+    const t = Date.parse(ev.start);
+    if (t > now + 10 * 60000 || t < now - 4 * 3600000) continue;
+    if (!LIVE_SOURCES.has(LEAGUE_BY_ID[ev.league]?.source.type)) continue;
+    if (state.settings.scope === 'all' || favs.has(ev.league)) ids.add(ev.league);
+  }
+  return [...ids];
+}
+
+async function liveTick() {
+  if (state.liveBusy || document.visibilityState === 'hidden' || !state.data.events.length) return;
+  const ids = liveCandidates();
+  if (!ids.length) return;
+  state.liveBusy = true;
+  try {
+    const results = await Promise.allSettled(ids.map((id) => fetchLeagueLive(id)));
+    const byId = new Map(state.data.events.map((e) => [e.id, e]));
+    let changed = false;
+    for (const r of results) {
+      if (r.status !== 'fulfilled' || !r.value) continue;
+      for (const ev of r.value) {
+        const old = byId.get(ev.id);
+        if (old && old.status === ev.status && old.clock === ev.clock && JSON.stringify(old.score) === JSON.stringify(ev.score)) continue;
+        byId.set(ev.id, old ? { ...old, status: ev.status, score: ev.score, clock: ev.clock, start: ev.start } : ev);
+        changed = true;
+      }
+    }
+    if (changed) {
+      state.data = { ...state.data, events: [...byId.values()].sort((a, b) => a.start.localeCompare(b.start)), liveAt: new Date().toISOString() };
+      const typing = document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName);
+      if (state.tab === 'plan' && !typing) render();
+    }
+  } finally {
+    state.liveBusy = false;
+  }
+}
+
+function scoreLine(ev) {
+  if (!ev.score) return '';
+  return `<span class="score">${esc(ev.score.h)}:${esc(ev.score.a)}</span>`;
+}
+
+function renderLiveNow(items) {
+  const live = items.filter(({ ev }) => ev.status === 'in');
+  if (!live.length) return '';
+  return `<section class="livenow"><div class="livenow-h"><span class="live">LIVE</span> Jetzt live <span class="small muted">· aktualisiert sich jede Minute</span></div>
+    ${live.map(({ ev, bcs }) => {
+      const shown = bcs.filter((b) => state.settings.countries.includes(b.c));
+      const league = LEAGUE_BY_ID[ev.league];
+      return `<div class="lv" data-id="${esc(ev.id)}">
+        <div class="lv-league">${SPORT_BY_ID[ev.sport]?.icon || ''} ${esc(league?.name || '')}${ev.clock ? ` · <b>${esc(ev.clock)}</b>` : ''}</div>
+        ${ev.home && ev.away && ev.score
+          ? `<div class="lv-row"><span class="lv-team">${esc(ev.home)}</span><span class="lv-score">${esc(ev.score.h)} : ${esc(ev.score.a)}</span><span class="lv-team r">${esc(ev.away)}</span></div>`
+          : `<div class="lv-row"><span class="lv-team">${esc(ev.title)}</span><span class="small muted">Stand nicht verfügbar</span></div>`}
+        ${shown.length ? `<div class="bcs">${shown.map(bcChip).join('')}</div>` : ''}
+      </div>`;
+    }).join('')}</section>`;
+}
+
 async function refreshAll() {
   if (state.loading) return;
   state.loading = true;
@@ -123,6 +189,7 @@ async function refreshAll() {
     if (res.total) msg += ` · ${res.ok} von ${res.total} Ligen live neu geladen`;
     if (res.failed.length) msg += ` · Fehler bei: ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? ' …' : ''}`;
     toast(msg, 4500);
+    liveTick();
   } finally {
     state.loading = false;
     btn.classList.remove('spinning');
@@ -165,7 +232,7 @@ function visibleItems() {
   const q = state.search.trim().toLowerCase();
   const out = [];
   for (const ev of state.data.events) {
-    if (Date.parse(ev.start) < startOfToday.getTime()) continue;
+    if (Date.parse(ev.start) < startOfToday.getTime() && ev.status !== 'in') continue;
     if (s.scope === 'favs' && !isFav(ev)) continue;
     if (state.sportFilter && ev.sport !== state.sportFilter) continue;
     if (q) {
@@ -315,6 +382,7 @@ function renderPlan() {
     bindPlan();
     return;
   }
+  html += renderLiveNow(items);
   html += renderGapNotice();
   if (!items.length) {
     html += `<div class="empty">Keine Termine gefunden.${s.onlyAvailable ? '<br>Tipp: „Nur mit meinen Sendern“ ausschalten.' : ''}</div>`;
@@ -337,7 +405,7 @@ function renderPlan() {
         <div class="ev-time">${ev.timeUnknown ? '<span class="small muted">Zeit<br>offen</span>' : timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
         <div>
           <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
-          <div class="ev-title">${esc(ev.title)}</div>
+          <div class="ev-title">${ev.score && ev.home && ev.away ? `${esc(ev.home)} ${scoreLine(ev)} ${esc(ev.away)}` : esc(ev.title)}${live && ev.clock ? ` <span class="clock">${esc(ev.clock)}</span>` : ''}</div>
           ${ev.subtitle || ev.venue ? `<div class="ev-sub">${esc([ev.subtitle, ev.venue].filter(Boolean).join(' · '))}</div>` : ''}
           <div class="bcs">${shown.length ? shown.map(bcChip).join('') : `<span class="bc-none">${bcs.length ? 'Sender nur in anderen Ländern bekannt' : 'Keine Senderinfo gefunden'}</span>`}</div>
         </div>
@@ -637,6 +705,7 @@ async function afterLogin() {
   await loadReminders();
   if (!state.settings.favSports.length && !state.settings.favLeagues.length) state.tab = 'favs';
   render();
+  liveTick();
 }
 
 async function main() {
@@ -659,8 +728,10 @@ async function main() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     const age = Date.now() - Date.parse(state.data.generatedAt || 0);
-    if (age > 6 * 3600000) loadData().then(render);
+    if (age > 6 * 3600000) loadData().then(render).then(liveTick);
+    else liveTick();
   });
+  setInterval(liveTick, 60000);
 }
 
 main();

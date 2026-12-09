@@ -150,3 +150,19 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
 .more { display: block; margin: 14px auto; }
+
+/* Live-Spielstände */
+.livenow { background: var(--panel); border: 1px solid var(--bad); border-radius: var(--radius); padding: 10px 12px; margin: 12px 0; }
+.livenow-h { font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.livenow .live, .ev-time .live { display: inline-block; background: var(--bad); color: #fff; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 1px 5px; animation: livepulse 2s ease-in-out infinite; }
+.lv { padding: 8px 0; border-top: 1px solid var(--line); }
+.lv:first-of-type { border-top: 0; }
+.lv-league { font-size: 12px; color: var(--muted); }
+.lv-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 4px 0; }
+.lv-team { font-weight: 600; }
+.lv-team.r { text-align: right; }
+.lv-score { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
+.score { display: inline-block; font-weight: 800; background: var(--panel-2); border-radius: 6px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.clock { font-size: 12px; color: var(--bad); font-weight: 700; }
+@keyframes livepulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .livenow .live, .ev-time .live { animation: none; } }
