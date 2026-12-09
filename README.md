@@ -22,7 +22,7 @@ Supabase Free (Konten, gespeicherte Einstellungen).
 - Für Deutschland/Österreich/Schweiz gibt es **keine kostenlose Schnittstelle**, die pro Spiel den Sender
   nennt. Die App zeigt deshalb, wer die Rechte für den jeweiligen Sendeplatz hat (z. B. Bundesliga
   Samstag 15:30 → Sky Einzelspiel + DAZN Konferenz). „teilw.“ heißt: Der Sender zeigt nur einige Spiele.
-- **Biathlon, Ski alpin, Skispringen, Langlauf**: keine kostenlose Datenquelle → nur Link zum FIS-Kalender.
+- **Rodeln, Bob/Skeleton, Eisschnelllauf**: keine maschinenlesbare kostenlose Quelle (nur PDFs) → Link zum offiziellen Kalender. Biathlon kommt von der IBU, Ski alpin/Skispringen/Langlauf/Kombination aus dem FIS-Kalender.
 - **Handball, Darts, DEL, BBL, MotoGP, Volleyball, Radsport, Snooker** kommen von TheSportsDB. Der
   Gratis-Zugang liefert nur **3 Termine pro Tag und Sportart** → lückenhaft.
 - GitHub startet die Erinnerungen manchmal ein paar Minuten zu spät.

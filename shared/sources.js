@@ -170,33 +170,160 @@ async function fetchOpenLiga(league, from, to) {
 }
 
 // ---------------------------------------------------------------- Biathlon (IBU)
+// Öffentliche Schnittstelle, die auch der offizielle Kalender auf biathlonworld.com nutzt.
+const IBU = 'https://bw.biathlonresults.com/modules/sportapi/api';
+
+function seasonStartYear(ms) {
+  const d = new Date(ms);
+  return d.getUTCMonth() >= 6 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+}
+
 async function fetchIbu(league, from, to) {
-  const d = new Date(from + DAY);
-  const y = d.getUTCMonth() >= 6 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+  const y = seasonStartYear(from + DAY);
   const seasonId = `${String(y).slice(2)}${String(y + 1).slice(2)}`;
-  const events = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Events?RT=385698&SeasonId=${seasonId}&Level=1`);
+  const events = await getJson(`${IBU}/Events?SeasonId=${seasonId}`);
   const out = [];
   for (const ev of events || []) {
+    if (ev.Level !== 1) continue; // nur Weltcup und WM
     const evStart = Date.parse(ev.StartDate);
     const evEnd = Date.parse(ev.EndDate);
     if (Number.isFinite(evEnd) && evEnd < from - DAY) continue;
     if (Number.isFinite(evStart) && evStart > to + DAY) continue;
-    const comps = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Competitions?RT=385698&EventId=${ev.EventId}`);
+    const comps = await getJson(`${IBU}/Competitions?EventId=${encodeURIComponent(ev.EventId)}&Language=EN`);
+    const wm = /World Championships/i.test(ev.Description || '');
     for (const c of comps || []) {
       if (!c.StartTime || !inWindow(c.StartTime, from, to)) continue;
+      const desc = (c.ShortDescription || c.Description || 'Rennen')
+        .replace(/^Women's /, 'Damen ').replace(/^Men's /, 'Herren ').replace(/^Mixed /, 'Mixed ')
+        .replace(/Sprint/, 'Sprint').replace(/Pursuit/, 'Verfolgung').replace(/Mass Start/, 'Massenstart')
+        .replace(/Individual/, 'Einzel').replace(/Relay/, 'Staffel').replace(/Single Mixed/, 'Single-Mixed');
       out.push({
         id: `ibu:${c.RaceId}`,
         league: league.id,
         sport: league.sport,
-        title: `${ev.ShortDescription || ev.Organizer || 'Biathlon'} – ${c.ShortDescription || c.Description || 'Rennen'}`,
-        subtitle: '',
+        title: `${ev.Organizer || ev.ShortDescription}: ${desc}`,
+        subtitle: wm ? 'Biathlon-WM' : 'Biathlon-Weltcup',
         home: '',
         away: '',
         start: new Date(c.StartTime).toISOString(),
-        status: Date.parse(c.StartTime) < Date.now() ? 'post' : 'pre',
-        venue: ev.ShortDescription || '',
+        status: c.IsLive ? 'in' : /FINAL|OFFICIAL|UNOFFICIAL/i.test(c.ResultStatus || '') ? 'post' : 'pre',
+        venue: [ev.Organizer, ev.NatLong].filter(Boolean).join(', '),
         tv: [],
         src: 'ibu',
+      });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- FIS (Ski alpin, Skispringen, Langlauf, Kombination)
+// Liest die öffentlichen Kalenderseiten von fis-ski.com (nur im täglichen Lauf, nicht im Browser).
+const FIS_SECTOR_PATH = { AL: 'alpine-skiing', JP: 'ski-jumping', CC: 'cross-country', NK: 'nordic-combined' };
+const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+const GENDER = { M: 'Herren', W: 'Damen', L: 'Damen', X: 'Mixed', A: 'Mixed' };
+
+const decode = (t) => t.replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ');
+const segments = (html) => decode(html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '|')).split('|').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+export function parseFisDateRange(text) {
+  // "12-13 Dec 2026", "28 Dec 2026-01 Jan 2027", "30 Dec-01 Jan 2027", "05 Jan 2027"
+  const m = text.match(/^(\d{1,2})(?: (\w{3}))?(?: (\d{4}))?(?:-(\d{1,2}) (\w{3}) (\d{4}))?$/);
+  if (!m) return null;
+  let [, d1, m1, y1, d2, m2, y2] = m;
+  if (!d2) { d2 = d1; m2 = m1; y2 = y1; }
+  if (!m2 || !(m2 in MONTHS)) return null;
+  const end = Date.UTC(+y2, MONTHS[m2], +d2);
+  let sm = m1 ? MONTHS[m1] : MONTHS[m2];
+  let sy = y1 ? +y1 : +y2;
+  if (!m1 && +d1 > +d2) sm -= 1;
+  if (m1 && !y1 && MONTHS[m1] > MONTHS[m2]) sy -= 1;
+  const start = Date.UTC(sy, sm, +d1);
+  return { start, end: end + DAY - 1 };
+}
+
+export function parseFisCalendar(html) {
+  const out = [];
+  for (const chunk of html.split('<div class="table-row').slice(1)) {
+    const id = chunk.match(/eventid=(\d+)/)?.[1];
+    if (!id) continue;
+    const seg = segments('<x ' + chunk);
+    const i = seg.findIndex((x) => parseFisDateRange(x));
+    if (i < 0) continue;
+    const range = parseFisDateRange(seg[i]);
+    const placeSeg = seg.slice(i + 1).find((x) => !parseFisDateRange(x) && !/^live$/i.test(x) && !/^[DPC]$/.test(x)) || '';
+    const place = placeSeg.replace(/\s(WC|WSC|OWG|COC|TRA)\b.*$/, '').trim();
+    const nation = seg.find((x) => /^[A-Z]{3}$/.test(x)) || '';
+    out.push({ id, ...range, place, nation });
+  }
+  return out;
+}
+
+export function parseFisEvent(html) {
+  const out = [];
+  for (const chunk of html.split('<div class="table-row').slice(1)) {
+    const raceId = chunk.match(/raceid=(\d+)/)?.[1];
+    const iso = chunk.match(/data-iso-date="([^"]+)"/)?.[1];
+    if (!raceId || !iso) continue;
+    const text = segments('<x ' + chunk).join(' ');
+    const m = text.match(/\b\d{4} (.+?) \1 ([A-Z]{2,4}) ([MWLXA])\b/) || text.match(/\b\d{4} (.+?) ([A-Z]{2,4}) ([MWLXA])\b/);
+    out.push({ raceId, iso, discipline: m?.[1] || '', category: m?.[2] || '', gender: m?.[3] || '', cancelled: /title="Cancelled"/.test(chunk) });
+  }
+  return out;
+}
+
+const FIS_DISC_DE = [
+  [/Super G/i, 'Super-G'], [/Giant Slalom/i, 'Riesenslalom'], [/Parallel/i, 'Parallel'], [/Slalom/i, 'Slalom'],
+  [/Downhill Training/i, 'Abfahrtstraining'], [/Downhill/i, 'Abfahrt'], [/Alpine combined|Team Combined/i, 'Kombination'],
+  [/Large Hill/i, 'Großschanze'], [/Normal Hill/i, 'Normalschanze'], [/Flying Hill|Ski Flying/i, 'Skifliegen'],
+  [/Team Sprint/i, 'Teamsprint'], [/Sprint/i, 'Sprint'], [/Relay/i, 'Staffel'], [/Mass Start/i, 'Massenstart'],
+  [/Pursuit/i, 'Verfolgung'], [/Gundersen/i, 'Gundersen'], [/Interval Start|Individual/i, 'Einzel'], [/Skiathlon/i, 'Skiathlon'],
+];
+function fisDiscipline(d) {
+  const hit = FIS_DISC_DE.find(([re]) => re.test(d));
+  const de = hit ? d.replace(hit[0], hit[1]) : d;
+  return de.replace(/\bFree\b/, 'Freistil').replace(/\bClassic\b/, 'klassisch');
+}
+
+let fisLast = 0;
+async function fisGet(url) {
+  const wait = fisLast + 1500 - Date.now(); // höflich: max. ein Abruf pro 1,5 s
+  if (wait > 0) await sleep(wait);
+  fisLast = Date.now();
+  const r = await fetch(url, { headers: { Accept: 'text/html', 'User-Agent': 'sport-tv-plan/1.0 (+https://github.com/Adto-05/sport-tv-plan)' } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.text();
+}
+
+async function fetchFis(league, from, to) {
+  const sector = league.source.sector;
+  const path = FIS_SECTOR_PATH[sector];
+  const season = seasonStartYear(from + DAY) + 1; // FIS zählt die Saison 2026/27 als 2027
+  const events = [];
+  for (const cat of ['WC', 'WSC']) {
+    const html = await fisGet(`https://www.fis-ski.com/DB/${path}/calendar-results.html?sectorcode=${sector}&seasoncode=${season}&categorycode=${cat}`);
+    for (const e of parseFisCalendar(html)) if (e.end >= from && e.start <= to && !events.some((x) => x.id === e.id)) events.push({ ...e, cat });
+  }
+  const out = [];
+  for (const e of events) {
+    const html = await fisGet(`https://www.fis-ski.com/DB/general/event-details.html?sectorcode=${sector}&eventid=${e.id}&seasoncode=${season}`);
+    for (const r of parseFisEvent(html)) {
+      if (r.cancelled || r.category === 'TRA' || /Training/i.test(r.discipline)) continue;
+      const iso = new Date(r.iso).toISOString();
+      if (!inWindow(iso, from, to)) continue;
+      const g = GENDER[r.gender] ? ` ${GENDER[r.gender]}` : '';
+      out.push({
+        id: `fis:${sector}:${r.raceId}`,
+        league: league.id,
+        sport: league.sport,
+        title: `${e.place}: ${fisDiscipline(r.discipline) || league.name}${g}`,
+        subtitle: e.cat === 'WSC' ? 'Weltmeisterschaft' : 'Weltcup',
+        home: '',
+        away: '',
+        start: iso,
+        status: Date.parse(iso) < Date.now() - 3 * 3600000 ? 'post' : 'pre',
+        venue: [e.place, e.nation].filter(Boolean).join(', '),
+        tv: [],
+        src: 'fis',
       });
     }
   }
@@ -261,7 +388,7 @@ export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 3000
 }
 
 // ---------------------------------------------------------------- Einstieg
-const ADAPTERS = { espn: fetchEspn, jolpica: fetchJolpica, openliga: fetchOpenLiga, ibu: fetchIbu };
+const ADAPTERS = { espn: fetchEspn, jolpica: fetchJolpica, openliga: fetchOpenLiga, ibu: fetchIbu, fis: fetchFis };
 
 // Holt die Termine eines einzelnen Wettbewerbs (nicht TheSportsDB, das läuft gesammelt).
 export async function fetchLeague(leagueId, from, to) {
@@ -272,7 +399,7 @@ export async function fetchLeague(leagueId, from, to) {
 }
 
 // Welche Quellen der Browser direkt abfragen darf (CORS erlaubt, getestet).
-export const BROWSER_SOURCES = new Set(['espn', 'jolpica']);
+export const BROWSER_SOURCES = new Set(['espn', 'jolpica', 'ibu']);
 
 export function defaultWindow(now = Date.now()) {
   return { from: now - DAY, to: now + 21 * DAY };

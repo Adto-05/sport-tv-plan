@@ -3,7 +3,8 @@
 //   espn      -> öffentliche ESPN-Schnittstelle (site.api.espn.com), path = "<sport>/<liga>"
 //   jolpica   -> Formel-1-Zeitplan mit allen Sessions (api.jolpi.ca, Nachfolger von Ergast)
 //   openliga  -> OpenLigaDB (api.openligadb.de), key = Liga-Kürzel
-//   ibu       -> Biathlon-Weltcup (api.biathlonresults.com)
+//   ibu       -> Biathlon (öffentliche IBU-Schnittstelle von biathlonworld.com)
+//   fis       -> Ski alpin/Skispringen/Langlauf/Kombination (öffentliche FIS-Kalenderseiten)
 //   tsdb      -> TheSportsDB (Gratis-Schlüssel, max. 3 Termine pro Tag und Sportart!)
 //   none      -> keine kostenlose Datenquelle gefunden, nur Link zum offiziellen Kalender
 
@@ -90,10 +91,14 @@ export const LEAGUES = [
   { id: 'wta', sport: 'tennis', name: 'WTA (Damen)', country: 'INT', source: espn('tennis/wta') },
 
   // Wintersport
-  { id: 'biathlon', sport: 'wintersport', name: 'Biathlon-Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.biathlonresults.com/' } },
-  { id: 'skialpin', sport: 'wintersport', name: 'Ski alpin Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/alpine-skiing/calendar-results.html' } },
-  { id: 'skispringen', sport: 'wintersport', name: 'Skispringen Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/ski-jumping/calendar-results.html' } },
-  { id: 'langlauf', sport: 'wintersport', name: 'Langlauf Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/cross-country/calendar-results.html' } },
+  { id: 'biathlon', sport: 'wintersport', name: 'Biathlon-Weltcup & WM', country: 'INT', source: { type: 'ibu' } },
+  { id: 'skialpin', sport: 'wintersport', name: 'Ski alpin Weltcup & WM', country: 'INT', source: { type: 'fis', sector: 'AL' } },
+  { id: 'skispringen', sport: 'wintersport', name: 'Skispringen Weltcup & WM', country: 'INT', source: { type: 'fis', sector: 'JP' } },
+  { id: 'langlauf', sport: 'wintersport', name: 'Langlauf Weltcup & WM', country: 'INT', source: { type: 'fis', sector: 'CC' } },
+  { id: 'nordkombi', sport: 'wintersport', name: 'Nordische Kombination Weltcup & WM', country: 'INT', source: { type: 'fis', sector: 'NK' } },
+  { id: 'rodeln', sport: 'wintersport', name: 'Rodeln Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fil-luge.org/en/calendar' } },
+  { id: 'bob', sport: 'wintersport', name: 'Bob & Skeleton Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.ibsf.org/en/races-results' } },
+  { id: 'eisschnelllauf', sport: 'wintersport', name: 'Eisschnelllauf Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.isu.org/speed-skating/' } },
 
   // Handball
   { id: 'hbl', sport: 'handball', name: 'Handball-Bundesliga (HBL)', country: 'DE', source: tsdb('Handball', 'German Handball-Bundesliga|Handball-Bundesliga') },
@@ -131,7 +136,8 @@ export const SOURCE_LABEL = {
   espn: 'ESPN',
   jolpica: 'Jolpica F1',
   openliga: 'OpenLigaDB',
-  ibu: 'IBU (biathlonresults.com)',
+  ibu: 'IBU (offizieller Biathlon-Kalender)',
+  fis: 'FIS (offizieller Ski-Kalender)',
   tsdb: 'TheSportsDB (Gratis, max. 3 Termine/Tag)',
   none: 'Keine kostenlose Datenquelle',
 };

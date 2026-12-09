@@ -257,6 +257,37 @@ export const RIGHTS = {
     ],
   },
 
+  nordkombi: {
+    sources: [SRC.daznR],
+    entries: [
+      { c: 'DE', svc: 'ard', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'zdf', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'eurosport', note: 'Nordische Kombination' },
+    ],
+  },
+  rodeln: {
+    sources: [],
+    entries: [
+      { c: 'DE', svc: 'ard', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'zdf', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'eurosport', partial: true, note: 'Rodel-Weltcup' },
+    ],
+  },
+  bob: {
+    sources: [],
+    entries: [
+      { c: 'DE', svc: 'ard', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'zdf', partial: true, note: 'ARD und ZDF wechseln sich ab' },
+      { c: 'DE', svc: 'eurosport', partial: true, note: 'Bob- und Skeleton-Weltcup' },
+    ],
+  },
+  eisschnelllauf: {
+    sources: [],
+    entries: [
+      { c: 'DE', svc: 'eurosport', partial: true, note: 'Eisschnelllauf-Weltcup' },
+      { c: 'DE', svc: 'ard', partial: true, note: 'gelegentlich in ARD/ZDF' },
+    ],
+  },
   hbl: { sources: [SRC.hbl], entries: [{ c: 'DE', svc: 'dyn', note: 'alle Spiele' }] },
   ehfcl: { sources: [SRC.ehf], entries: [{ c: 'DE', svc: 'dyn', note: 'EHF Champions League' }] },
   bbl: { sources: [SRC.dynVolley], entries: [{ c: 'DE', svc: 'dyn', note: 'easyCredit BBL' }] },
