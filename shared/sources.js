@@ -408,9 +408,14 @@ function overlap(source, from, to) {
 export function normalizeEhf(league, m) {
   const iso = m?.venue?.date?.utc;
   if (!iso || !m.matchID) return null;
-  const home = m.homeTeam?.team?.fullName || m.homeTeam?.team?.name || '';
-  const away = m.guestTeam?.team?.fullName || m.guestTeam?.team?.name || '';
-  const start = new Date(/Z|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z').toISOString();
+  const ph = (t) => t.replace(/^(\d+)\.\/([A-Z]) PR$/, '$1. Gruppe $2').replace(/^MR (\d+)\. ([IV]+)$/, '$1. Hauptrunde $2')
+    .replace(/^W\.M(\d+)$/, 'Sieger Spiel $1').replace(/^L\.M(\d+)$/, 'Verlierer Spiel $1');
+  const home = ph(m.homeTeam?.team?.fullName || m.homeTeam?.team?.name || '');
+  const away = ph(m.guestTeam?.team?.fullName || m.guestTeam?.team?.name || '');
+  let start = new Date(/Z|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z').toISOString();
+  // Ohne feste Anwurfzeit liefert die EHF Mitternacht UTC: als "Zeit offen" markieren
+  const noTime = m.venue?.hasTime === false || start.endsWith('T00:00:00.000Z');
+  if (noTime) start = start.slice(0, 10) + 'T08:00:00.000Z';
   return {
     id: `ehf:${m.matchID}`,
     league: league.id,
@@ -422,7 +427,7 @@ export function normalizeEhf(league, m) {
     start,
     status: m.isFinished ? 'post' : m.isLive ? 'in' : 'pre',
     venue: [m.venue?.place?.hallName, m.venue?.place?.cityName].filter(Boolean).join(', '),
-    timeUnknown: m.venue?.hasTime === false ? true : undefined,
+    timeUnknown: noTime || undefined,
     tv: [],
     src: 'ehf',
   };
