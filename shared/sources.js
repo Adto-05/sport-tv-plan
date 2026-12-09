@@ -216,11 +216,10 @@ export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 3000
       try {
         const url = `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${day}&s=${encodeURIComponent(sport.replace(/ /g, '_'))}`;
         let j;
-        for (let attempt = 0; ; attempt++) {
-          try { j = await getJson(url); break; } catch (err) {
-            if (!/429/.test(err.message) || attempt >= 3) throw err;
-            await sleep(30000 * (attempt + 1)); // Gratis-Limit: kurz warten und neu versuchen
-          }
+        try { j = await getJson(url); } catch (err) {
+          if (!/429/.test(err.message)) throw err;
+          await sleep(20000); // Gratis-Limit erreicht: einmal warten und neu versuchen
+          j = await getJson(url);
         }
         for (const e of j?.events || []) {
           const league = tsdbLeagues.find((l) => l.source.sport === sport && new RegExp(l.source.nameMatch, 'i').test(e.strLeague || ''));
@@ -248,8 +247,9 @@ export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 3000
         log(`TheSportsDB ${sport} ${day}: ${err.message}`);
         for (const l of tsdbLeagues.filter((x) => x.source.sport === sport)) {
           status[l.id].ok = false;
-          status[l.id].error = err.message;
+          status[l.id].error = `TheSportsDB: ${err.message} (Gratis-Limit)`;
         }
+        if (/429/.test(err.message)) { await sleep(delayMs); break; } // restliche Tage dieser Sportart überspringen
       }
       await sleep(delayMs);
     }
