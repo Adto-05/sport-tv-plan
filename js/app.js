@@ -404,7 +404,7 @@ function renderPlan() {
     const rem = state.reminders.has(ev.id);
     const open = state.expanded.has(ev.id);
     html += `
-      <article class="ev av-${av} ${past ? 'past' : ''}" data-id="${esc(ev.id)}">
+      <article class="ev av-${av} ${past ? 'past' : ''}${live ? ' is-live' : ''}" data-id="${esc(ev.id)}">
         <div class="ev-time">${ev.timeUnknown ? '<span class="small muted">Zeit<br>offen</span>' : timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
         <div>
           <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
@@ -416,6 +416,7 @@ function renderPlan() {
         ${open ? renderDetails(ev, bcs) : ''}
       </article>`;
   }
+  html += `<button class="jump off" id="jumpNow" aria-label="Zum aktuellen Spiel springen" title="Zum aktuellen Spiel"><span class="jump-arrow">↓</span><span class="jump-txt">Jetzt</span></button>`;
   if (items.length > state.limit) html += `<button class="btn more" id="more">Weitere ${Math.min(250, items.length - state.limit)} Termine anzeigen</button>`;
   $('#view').innerHTML = html;
   bindPlan();
@@ -432,6 +433,25 @@ function renderDetails(ev, bcs) {
   </div>`;
 }
 
+// Ziel für den Pfeil: erstes laufendes Spiel im Zeitplan, sonst das nächste anstehende
+function jumpTarget() {
+  return document.querySelector('#view .ev.is-live') || document.querySelector('#view .ev:not(.past)');
+}
+
+function updateJump() {
+  const b = $('#jumpNow');
+  if (!b) return;
+  const t = jumpTarget();
+  if (!t) { b.classList.add('off'); return; }
+  const r = t.getBoundingClientRect();
+  const visible = r.top >= 60 && r.top < window.innerHeight * 0.6;
+  b.classList.toggle('off', visible);
+  b.querySelector('.jump-arrow').textContent = r.top < 60 ? '↑' : '↓';
+  b.querySelector('.jump-txt').textContent = t.classList.contains('is-live') ? 'Live' : 'Jetzt';
+}
+window.addEventListener('scroll', () => requestAnimationFrame(updateJump), { passive: true });
+window.addEventListener('resize', () => requestAnimationFrame(updateJump));
+
 function bindPlan() {
   const v = $('#view');
   v.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => { state.settings.scope = b.dataset.scope; state.sportFilter = null; state.limit = 250; saveSettings(); render(); }));
@@ -445,6 +465,15 @@ function bindPlan() {
     bindPlan._t = setTimeout(() => { render(); const el = $('#search'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250);
   });
   $('#more')?.addEventListener('click', () => { state.limit += 250; render(); });
+  $('#jumpNow')?.addEventListener('click', () => {
+    const t = jumpTarget();
+    if (!t) return;
+    const y = t.getBoundingClientRect().top + window.scrollY - 80;
+    window.scrollTo({ top: Math.max(0, y), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    t.classList.add('flash');
+    setTimeout(() => t.classList.remove('flash'), 1600);
+  });
+  updateJump();
   v.querySelectorAll('.ev').forEach((el) => el.addEventListener('click', (e) => {
     if (e.target.closest('a') || e.target.closest('.bell')) return;
     const id = el.dataset.id;
