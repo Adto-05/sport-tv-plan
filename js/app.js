@@ -153,13 +153,16 @@ async function liveTick() {
   }
 }
 
+// "in" aus alten Daten nicht ewig als live zeigen
+const isLive = (ev, now = Date.now()) => ev.status === 'in' && now - Date.parse(ev.start) < 4 * 3600000;
+
 function scoreLine(ev) {
   if (!ev.score) return '';
   return `<span class="score">${esc(ev.score.h)}:${esc(ev.score.a)}</span>`;
 }
 
 function renderLiveNow(items) {
-  const live = items.filter(({ ev }) => ev.status === 'in');
+  const live = items.filter(({ ev }) => isLive(ev));
   if (!live.length) return '';
   return `<section class="livenow"><div class="livenow-h"><span class="live">LIVE</span> Jetzt live <span class="small muted">· aktualisiert sich jede Minute</span></div>
     ${live.map(({ ev, bcs }) => {
@@ -232,7 +235,7 @@ function visibleItems() {
   const q = state.search.trim().toLowerCase();
   const out = [];
   for (const ev of state.data.events) {
-    if (Date.parse(ev.start) < startOfToday.getTime() && ev.status !== 'in') continue;
+    if (Date.parse(ev.start) < startOfToday.getTime() && !isLive(ev)) continue;
     if (s.scope === 'favs' && !isFav(ev)) continue;
     if (state.sportFilter && ev.sport !== state.sportFilter) continue;
     if (q) {
@@ -397,7 +400,7 @@ function renderPlan() {
     const sport = SPORT_BY_ID[ev.sport];
     const shown = bcs.filter((b) => s.countries.includes(b.c));
     const past = ev.status === 'post' || Date.parse(ev.start) < now - 4 * 3600000;
-    const live = ev.status === 'in';
+    const live = isLive(ev, now);
     const rem = state.reminders.has(ev.id);
     const open = state.expanded.has(ev.id);
     html += `
