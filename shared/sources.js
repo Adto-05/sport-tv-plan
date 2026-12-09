@@ -171,14 +171,14 @@ async function fetchIbu(league, from, to) {
   const d = new Date(from + DAY);
   const y = d.getUTCMonth() >= 6 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
   const seasonId = `${String(y).slice(2)}${String(y + 1).slice(2)}`;
-  const events = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Events?SeasonId=${seasonId}&Level=1`);
+  const events = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Events?RT=385698&SeasonId=${seasonId}&Level=1`);
   const out = [];
   for (const ev of events || []) {
     const evStart = Date.parse(ev.StartDate);
     const evEnd = Date.parse(ev.EndDate);
     if (Number.isFinite(evEnd) && evEnd < from - DAY) continue;
     if (Number.isFinite(evStart) && evStart > to + DAY) continue;
-    const comps = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Competitions?EventId=${ev.EventId}`);
+    const comps = await getJson(`https://api.biathlonresults.com/modules/sportapi/api/Competitions?RT=385698&EventId=${ev.EventId}`);
     for (const c of comps || []) {
       if (!c.StartTime || !inWindow(c.StartTime, from, to)) continue;
       out.push({
@@ -202,7 +202,7 @@ async function fetchIbu(league, from, to) {
 
 // ---------------------------------------------------------------- TheSportsDB (Gratis)
 // Der Gratis-Schlüssel liefert pro Tag und Sportart nur 3 Termine. Darum lückenhaft.
-export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 2200, log = () => {} } = {}) {
+export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 3000, log = () => {} } = {}) {
   const tsdbLeagues = leagues.filter((l) => l.source.type === 'tsdb');
   const sports = [...new Set(tsdbLeagues.map((l) => l.source.sport))];
   const out = [];
@@ -210,11 +210,18 @@ export async function fetchTsdbAll(from, to, { leagues = LEAGUES, delayMs = 2200
   for (const l of tsdbLeagues) status[l.id] = { ok: true, count: 0 };
   const startDay = new Date(Math.max(from, Date.now() - DAY));
   const days = [];
-  for (let d = new Date(startDay); d.getTime() <= Math.min(to, Date.now() + 14 * DAY); d = new Date(d.getTime() + DAY)) days.push(ymd(d));
+  for (let d = new Date(startDay); d.getTime() <= Math.min(to, Date.now() + 10 * DAY); d = new Date(d.getTime() + DAY)) days.push(ymd(d));
   for (const sport of sports) {
     for (const day of days) {
       try {
-        const j = await getJson(`https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${day}&s=${encodeURIComponent(sport.replace(/ /g, '_'))}`);
+        const url = `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${day}&s=${encodeURIComponent(sport.replace(/ /g, '_'))}`;
+        let j;
+        for (let attempt = 0; ; attempt++) {
+          try { j = await getJson(url); break; } catch (err) {
+            if (!/429/.test(err.message) || attempt >= 3) throw err;
+            await sleep(30000 * (attempt + 1)); // Gratis-Limit: kurz warten und neu versuchen
+          }
+        }
         for (const e of j?.events || []) {
           const league = tsdbLeagues.find((l) => l.source.sport === sport && new RegExp(l.source.nameMatch, 'i').test(e.strLeague || ''));
           if (!league) continue;
