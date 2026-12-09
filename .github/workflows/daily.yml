@@ -1,0 +1,58 @@
+name: Zeitplan aktualisieren und veröffentlichen
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['data/events.json']
+  schedule:
+    - cron: '15 3 * * *' # täglich ca. 04:15 Uhr (Winterzeit) / 05:15 Uhr (Sommerzeit)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Termine laden
+        run: node scripts/build-data.mjs
+      - name: Termine speichern (hält auch die automatischen Abläufe aktiv)
+        run: |
+          git config user.name "sport-tv-plan-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/events.json
+          git diff --cached --quiet || git commit -m "Termine aktualisiert" && git push || true
+      - name: Konfiguration schreiben
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+        run: node scripts/write-config.mjs
+      - name: Seite zusammenstellen
+        run: |
+          mkdir -p _site
+          cp -r index.html sw.js manifest.webmanifest css js shared icons data tools _site/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

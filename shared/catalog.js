@@ -1,0 +1,137 @@
+// Katalog aller Sportarten und Wettbewerbe.
+// source.type:
+//   espn      -> öffentliche ESPN-Schnittstelle (site.api.espn.com), path = "<sport>/<liga>"
+//   jolpica   -> Formel-1-Zeitplan mit allen Sessions (api.jolpi.ca, Nachfolger von Ergast)
+//   openliga  -> OpenLigaDB (api.openligadb.de), key = Liga-Kürzel
+//   ibu       -> Biathlon-Weltcup (api.biathlonresults.com)
+//   tsdb      -> TheSportsDB (Gratis-Schlüssel, max. 3 Termine pro Tag und Sportart!)
+//   none      -> keine kostenlose Datenquelle gefunden, nur Link zum offiziellen Kalender
+
+export const SPORTS = [
+  { id: 'fussball', name: 'Fußball', icon: '⚽' },
+  { id: 'football', name: 'American Football', icon: '🏈' },
+  { id: 'basketball', name: 'Basketball', icon: '🏀' },
+  { id: 'eishockey', name: 'Eishockey', icon: '🏒' },
+  { id: 'motorsport', name: 'Motorsport', icon: '🏎️' },
+  { id: 'tennis', name: 'Tennis', icon: '🎾' },
+  { id: 'wintersport', name: 'Wintersport', icon: '⛷️' },
+  { id: 'handball', name: 'Handball', icon: '🤾' },
+  { id: 'darts', name: 'Darts', icon: '🎯' },
+  { id: 'kampfsport', name: 'Kampfsport', icon: '🥊' },
+  { id: 'golf', name: 'Golf', icon: '⛳' },
+  { id: 'baseball', name: 'Baseball', icon: '⚾' },
+  { id: 'rugby', name: 'Rugby', icon: '🏉' },
+  { id: 'volleyball', name: 'Volleyball', icon: '🏐' },
+  { id: 'radsport', name: 'Radsport', icon: '🚴' },
+  { id: 'snooker', name: 'Snooker', icon: '🎱' },
+];
+
+const espn = (path) => ({ type: 'espn', path });
+const tsdb = (sport, nameMatch) => ({ type: 'tsdb', sport, nameMatch });
+
+export const LEAGUES = [
+  // Fußball
+  { id: 'ger1', sport: 'fussball', name: 'Bundesliga', country: 'DE', source: espn('soccer/ger.1') },
+  { id: 'ger2', sport: 'fussball', name: '2. Bundesliga', country: 'DE', source: espn('soccer/ger.2') },
+  { id: 'ger3', sport: 'fussball', name: '3. Liga', country: 'DE', source: { type: 'openliga', key: 'bl3' } },
+  { id: 'dfbpokal', sport: 'fussball', name: 'DFB-Pokal', country: 'DE', source: espn('soccer/ger.dfb_pokal') },
+  { id: 'gersupercup', sport: 'fussball', name: 'DFL-Supercup', country: 'DE', source: espn('soccer/ger.super_cup') },
+  { id: 'ucl', sport: 'fussball', name: 'Champions League', country: 'EU', source: espn('soccer/uefa.champions') },
+  { id: 'uel', sport: 'fussball', name: 'Europa League', country: 'EU', source: espn('soccer/uefa.europa') },
+  { id: 'uecl', sport: 'fussball', name: 'Conference League', country: 'EU', source: espn('soccer/uefa.europa.conf') },
+  { id: 'uwcl', sport: 'fussball', name: 'Champions League (Frauen)', country: 'EU', source: espn('soccer/uefa.wchampions') },
+  { id: 'nations', sport: 'fussball', name: 'Nations League', country: 'EU', source: espn('soccer/uefa.nations') },
+  { id: 'wmquali', sport: 'fussball', name: 'WM-Qualifikation Europa', country: 'EU', source: espn('soccer/fifa.worldq.uefa') },
+  { id: 'friendly', sport: 'fussball', name: 'Länderspiele (Testspiele)', country: 'INT', source: espn('soccer/fifa.friendly') },
+  { id: 'wm', sport: 'fussball', name: 'Weltmeisterschaft', country: 'INT', source: espn('soccer/fifa.world') },
+  { id: 'em', sport: 'fussball', name: 'Europameisterschaft', country: 'EU', source: espn('soccer/uefa.euro') },
+  { id: 'eng1', sport: 'fussball', name: 'Premier League', country: 'GB', source: espn('soccer/eng.1') },
+  { id: 'eng2', sport: 'fussball', name: 'EFL Championship', country: 'GB', source: espn('soccer/eng.2') },
+  { id: 'facup', sport: 'fussball', name: 'FA Cup', country: 'GB', source: espn('soccer/eng.fa') },
+  { id: 'eflcup', sport: 'fussball', name: 'EFL Cup (Carabao Cup)', country: 'GB', source: espn('soccer/eng.league_cup') },
+  { id: 'esp1', sport: 'fussball', name: 'LaLiga', country: 'ES', source: espn('soccer/esp.1') },
+  { id: 'copadelrey', sport: 'fussball', name: 'Copa del Rey', country: 'ES', source: espn('soccer/esp.copa_del_rey') },
+  { id: 'ita1', sport: 'fussball', name: 'Serie A', country: 'IT', source: espn('soccer/ita.1') },
+  { id: 'coppaitalia', sport: 'fussball', name: 'Coppa Italia', country: 'IT', source: espn('soccer/ita.coppa_italia') },
+  { id: 'fra1', sport: 'fussball', name: 'Ligue 1', country: 'FR', source: espn('soccer/fra.1') },
+  { id: 'ned1', sport: 'fussball', name: 'Eredivisie', country: 'NL', source: espn('soccer/ned.1') },
+  { id: 'por1', sport: 'fussball', name: 'Primeira Liga', country: 'PT', source: espn('soccer/por.1') },
+  { id: 'tur1', sport: 'fussball', name: 'Süper Lig', country: 'TR', source: espn('soccer/tur.1') },
+  { id: 'aut1', sport: 'fussball', name: 'Österreichische Bundesliga', country: 'AT', source: espn('soccer/aut.1') },
+  { id: 'sui1', sport: 'fussball', name: 'Schweizer Super League', country: 'CH', source: espn('soccer/sui.1') },
+  { id: 'sco1', sport: 'fussball', name: 'Scottish Premiership', country: 'GB', source: espn('soccer/sco.1') },
+  { id: 'bel1', sport: 'fussball', name: 'Belgische Pro League', country: 'BE', source: espn('soccer/bel.1') },
+  { id: 'ksa1', sport: 'fussball', name: 'Saudi Pro League', country: 'SA', source: espn('soccer/ksa.1') },
+  { id: 'mls', sport: 'fussball', name: 'MLS', country: 'US', source: espn('soccer/usa.1') },
+  { id: 'libertadores', sport: 'fussball', name: 'Copa Libertadores', country: 'INT', source: espn('soccer/conmebol.libertadores') },
+
+  // American Football
+  { id: 'nfl', sport: 'football', name: 'NFL', country: 'US', source: espn('football/nfl') },
+  { id: 'ncaaf', sport: 'football', name: 'College Football (NCAA)', country: 'US', source: espn('football/college-football') },
+
+  // Basketball
+  { id: 'nba', sport: 'basketball', name: 'NBA', country: 'US', source: espn('basketball/nba') },
+  { id: 'wnba', sport: 'basketball', name: 'WNBA', country: 'US', source: espn('basketball/wnba') },
+  { id: 'bbl', sport: 'basketball', name: 'Basketball-Bundesliga (BBL)', country: 'DE', source: tsdb('Basketball', 'German BBL|Basketball Bundesliga|^BBL') },
+  { id: 'euroleague', sport: 'basketball', name: 'EuroLeague', country: 'EU', source: tsdb('Basketball', 'EuroLeague') },
+
+  // Eishockey
+  { id: 'nhl', sport: 'eishockey', name: 'NHL', country: 'US', source: espn('hockey/nhl') },
+  { id: 'del', sport: 'eishockey', name: 'DEL', country: 'DE', source: tsdb('Ice Hockey', 'German DEL|^DEL') },
+
+  // Motorsport
+  { id: 'f1', sport: 'motorsport', name: 'Formel 1 (alle Sessions)', country: 'INT', source: { type: 'jolpica' } },
+  { id: 'motogp', sport: 'motorsport', name: 'MotoGP', country: 'INT', source: tsdb('Motorsport', 'MotoGP') },
+  { id: 'indycar', sport: 'motorsport', name: 'IndyCar', country: 'US', source: espn('racing/irl') },
+  { id: 'nascar', sport: 'motorsport', name: 'NASCAR Cup Series', country: 'US', source: espn('racing/nascar-premier') },
+
+  // Tennis
+  { id: 'atp', sport: 'tennis', name: 'ATP (Herren)', country: 'INT', source: espn('tennis/atp') },
+  { id: 'wta', sport: 'tennis', name: 'WTA (Damen)', country: 'INT', source: espn('tennis/wta') },
+
+  // Wintersport
+  { id: 'biathlon', sport: 'wintersport', name: 'Biathlon-Weltcup', country: 'INT', source: { type: 'ibu' } },
+  { id: 'skialpin', sport: 'wintersport', name: 'Ski alpin Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/alpine-skiing/calendar-results.html' } },
+  { id: 'skispringen', sport: 'wintersport', name: 'Skispringen Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/ski-jumping/calendar-results.html' } },
+  { id: 'langlauf', sport: 'wintersport', name: 'Langlauf Weltcup', country: 'INT', source: { type: 'none', link: 'https://www.fis-ski.com/DB/cross-country/calendar-results.html' } },
+
+  // Handball
+  { id: 'hbl', sport: 'handball', name: 'Handball-Bundesliga (HBL)', country: 'DE', source: tsdb('Handball', 'German Handball-Bundesliga|Handball-Bundesliga') },
+  { id: 'ehfcl', sport: 'handball', name: 'EHF Champions League', country: 'EU', source: tsdb('Handball', 'EHF Champions League') },
+
+  // Darts
+  { id: 'pdc', sport: 'darts', name: 'PDC Darts (inkl. WM)', country: 'INT', source: tsdb('Darts', 'PDC') },
+
+  // Kampfsport
+  { id: 'ufc', sport: 'kampfsport', name: 'UFC', country: 'INT', source: espn('mma/ufc') },
+
+  // Golf
+  { id: 'pga', sport: 'golf', name: 'PGA Tour', country: 'US', source: espn('golf/pga') },
+  { id: 'dpworld', sport: 'golf', name: 'DP World Tour', country: 'INT', source: espn('golf/eur') },
+  { id: 'lpga', sport: 'golf', name: 'LPGA Tour', country: 'US', source: espn('golf/lpga') },
+  { id: 'liv', sport: 'golf', name: 'LIV Golf', country: 'INT', source: espn('golf/liv') },
+
+  // Baseball
+  { id: 'mlb', sport: 'baseball', name: 'MLB', country: 'US', source: espn('baseball/mlb') },
+
+  // Rugby
+  { id: 'sixnations', sport: 'rugby', name: 'Six Nations', country: 'EU', source: espn('rugby/180659') },
+  { id: 'premrugby', sport: 'rugby', name: 'Premiership Rugby', country: 'GB', source: espn('rugby/267979') },
+
+  // Volleyball, Radsport, Snooker (nur TheSportsDB, lückenhaft)
+  { id: 'volleyball', sport: 'volleyball', name: 'Volleyball (alle Ligen)', country: 'INT', source: tsdb('Volleyball', '.') },
+  { id: 'radsport', sport: 'radsport', name: 'Radsport (alle Rennen)', country: 'INT', source: tsdb('Cycling', '.') },
+  { id: 'snooker', sport: 'snooker', name: 'Snooker (alle Turniere)', country: 'INT', source: tsdb('Snooker', '.') },
+];
+
+export const SPORT_BY_ID = Object.fromEntries(SPORTS.map((s) => [s.id, s]));
+export const LEAGUE_BY_ID = Object.fromEntries(LEAGUES.map((l) => [l.id, l]));
+
+export const SOURCE_LABEL = {
+  espn: 'ESPN',
+  jolpica: 'Jolpica F1',
+  openliga: 'OpenLigaDB',
+  ibu: 'IBU (biathlonresults.com)',
+  tsdb: 'TheSportsDB (Gratis, max. 3 Termine/Tag)',
+  none: 'Keine kostenlose Datenquelle',
+};

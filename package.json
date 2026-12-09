@@ -1,0 +1,13 @@
+{
+  "name": "sport-tv-plan",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build-data": "node scripts/build-data.mjs",
+    "send-push": "node scripts/send-push.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
