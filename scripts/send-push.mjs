@@ -1,7 +1,11 @@
 // Läuft alle ~10 Minuten (GitHub Actions): verschickt fällige Erinnerungen als Push-Nachricht.
 import webpush from 'web-push';
 
-const { SUPABASE_URL, SUPABASE_SERVICE_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
+import { CONFIG } from '../js/config.js';
+
+const { SUPABASE_SERVICE_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
+const SUPABASE_URL = process.env.SUPABASE_URL || CONFIG.supabaseUrl;
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || CONFIG.vapidPublicKey;
 if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
   console.log('Push ist noch nicht eingerichtet (Secrets fehlen) – nichts zu tun.');
   process.exit(0);

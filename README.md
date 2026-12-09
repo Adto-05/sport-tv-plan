@@ -38,31 +38,27 @@ Die App ist dann unter `https://adto-05.github.io/sport-tv-plan/` erreichbar (zu
 „Nur auf diesem Gerät“, ohne Konto).
 
 ### 2. Supabase (Konten) anlegen
-1. Auf <https://supabase.com> kostenlos registrieren → **New project** (Region: Frankfurt), Passwort
-   merken.
+1. Auf <https://supabase.com> kostenlos registrieren → **New project** (Region: Frankfurt / eu-central-1).
 2. Links **SQL Editor** → **New query** → Inhalt von `supabase/schema.sql` einfügen → **Run**.
-3. Links **Authentication** → **URL Configuration**: bei **Site URL**
-   `https://adto-05.github.io/sport-tv-plan/` eintragen und speichern.
-4. Links **Project Settings** → **API**: Dort stehen die **Project URL**, der **anon/publishable key**
-   (öffentlich) und der **service_role/secret key** (geheim).
+3. **Authentication** → **URL Configuration**: **Site URL** = `https://adto-05.github.io/sport-tv-plan/`.
+4. **Authentication** → **Sign In / Providers** → **Email**: „Confirm email“ ausschalten (sonst
+   bremst das Gratis-Mail-Limit von 2 Mails pro Stunde neue Konten aus). Optional.
+5. **Project Settings** → **API Keys**: Project URL und **publishable/anon key** (öffentlich) in
+   `js/config.js` eintragen. Den **secret/service_role key** (geheim) brauchst du in Schritt 4.
 
 ### 3. Push-Schlüssel erzeugen
-Öffne `https://adto-05.github.io/sport-tv-plan/tools/vapid.html` und klicke auf „Schlüssel erzeugen“.
+`https://adto-05.github.io/sport-tv-plan/tools/vapid.html` öffnen → „Schlüssel erzeugen“.
+Den **öffentlichen** Schlüssel in `js/config.js` bei `vapidPublicKey` eintragen (oder als GitHub-Variable
+`VAPID_PUBLIC_KEY`).
 
-### 4. Alles bei GitHub eintragen
-Repo → **Settings** → **Secrets and variables** → **Actions**:
+### 4. Geheimnisse bei GitHub eintragen
+Repo → **Settings** → **Secrets and variables** → **Actions** → Reiter **Secrets** →
+„New repository secret“:
+- `SUPABASE_SERVICE_KEY` = secret/service_role key aus Supabase
+- `VAPID_PRIVATE_KEY` = geheimer Push-Schlüssel aus Schritt 3
 
-Reiter **Variables** → „New repository variable“:
-- `SUPABASE_URL` = Project URL
-- `SUPABASE_ANON_KEY` = anon/publishable key
-- `VAPID_PUBLIC_KEY` = öffentlicher Push-Schlüssel
-
-Reiter **Secrets** → „New repository secret“:
-- `SUPABASE_SERVICE_KEY` = service_role/secret key
-- `VAPID_PRIVATE_KEY` = geheimer Push-Schlüssel
-
-Dann unter **Actions** den Ablauf „Zeitplan aktualisieren und veröffentlichen“ noch einmal starten.
-Fertig: Jetzt gibt es Konten und Push.
+(Optional statt `js/config.js`: Reiter **Variables** mit `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+`VAPID_PUBLIC_KEY`.)
 
 ### 5. Aufs Handy
 - **Android (Chrome):** Seite öffnen → Menü ⋮ → „App installieren“.
