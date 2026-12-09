@@ -1,0 +1,664 @@
+import { CONFIG } from './config.js';
+import { store, cloudEnabled, DEFAULT_SETTINGS } from './store.js';
+import { SPORTS, LEAGUES, SPORT_BY_ID, LEAGUE_BY_ID, SOURCE_LABEL } from '../shared/catalog.js';
+import { SERVICES, COUNTRIES, SERVICE_BY_ID } from '../shared/services.js';
+import { RIGHTS } from '../shared/rights.js';
+import { broadcastsFor, availability } from '../shared/broadcast.js';
+import { fetchLeague, BROWSER_SOURCES, defaultWindow } from '../shared/sources.js';
+
+// ------------------------------------------------------------------ Hilfen
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const FLAG = Object.fromEntries(COUNTRIES.map((c) => [c.id, c.flag]));
+const timeFmt = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
+const fullFmt = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function toast(msg, ms = 3200) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function dayKey(d) {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+function dayLabel(d) {
+  const today = new Date();
+  const tomorrow = new Date(Date.now() + 86400000);
+  if (dayKey(d) === dayKey(today)) return 'Heute · ' + dayFmt.format(d);
+  if (dayKey(d) === dayKey(tomorrow)) return 'Morgen · ' + dayFmt.format(d);
+  return dayFmt.format(d);
+}
+
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// ------------------------------------------------------------------ Zustand
+const state = {
+  tab: 'plan',
+  settings: { ...DEFAULT_SETTINGS },
+  data: { events: [], status: {}, generatedAt: null },
+  reminders: new Map(),
+  sportFilter: null,
+  search: '',
+  expanded: new Set(),
+  openSports: new Set(),
+  limit: 250,
+  authMode: 'login',
+  recovery: false,
+  loading: false,
+};
+
+let saveTimer = null;
+function saveSettings() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await store.saveSettings(state.settings); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 5000); }
+  }, 400);
+}
+
+// ------------------------------------------------------------------ Daten
+async function loadData() {
+  try {
+    const r = await fetch('data/events.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    state.data = await r.json();
+  } catch (e) {
+    toast('Zeitplan konnte nicht geladen werden: ' + e.message, 5000);
+  }
+  updateStamp();
+}
+
+function favLeagueIds() {
+  const s = state.settings;
+  const ids = new Set(s.favLeagues);
+  for (const l of LEAGUES) if (s.favSports.includes(l.sport)) ids.add(l.id);
+  return [...ids];
+}
+
+async function liveRefresh() {
+  const ids = favLeagueIds().filter((id) => BROWSER_SOURCES.has(LEAGUE_BY_ID[id]?.source.type));
+  const { from, to } = defaultWindow();
+  let ok = 0;
+  const failed = [];
+  const queue = [...ids];
+  const fresh = [];
+  async function worker() {
+    while (queue.length) {
+      const id = queue.shift();
+      try {
+        const evs = await fetchLeague(id, from, to);
+        fresh.push([id, evs]);
+        ok++;
+      } catch (e) {
+        failed.push(LEAGUE_BY_ID[id].name);
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (fresh.length) {
+    const replaced = new Set(fresh.map(([id]) => id));
+    const keep = state.data.events.filter((e) => !replaced.has(e.league));
+    const merged = [...keep, ...fresh.flatMap(([, evs]) => evs)].sort((a, b) => a.start.localeCompare(b.start));
+    state.data = { ...state.data, events: merged, liveAt: new Date().toISOString() };
+    for (const [id, evs] of fresh) state.data.status[id] = { ok: true, count: evs.length, live: true };
+  }
+  return { ok, failed, total: ids.length };
+}
+
+async function refreshAll() {
+  if (state.loading) return;
+  state.loading = true;
+  const btn = $('#refresh');
+  btn.classList.add('spinning');
+  btn.disabled = true;
+  try {
+    await loadData();
+    const res = await liveRefresh();
+    await loadReminders();
+    let msg = 'Zeitplan aktualisiert';
+    if (res.total) msg += ` · ${res.ok} von ${res.total} Ligen live neu geladen`;
+    if (res.failed.length) msg += ` · Fehler bei: ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? ' …' : ''}`;
+    toast(msg, 4500);
+  } finally {
+    state.loading = false;
+    btn.classList.remove('spinning');
+    btn.disabled = false;
+    updateStamp();
+    render();
+  }
+}
+
+function updateStamp() {
+  const t = state.data.liveAt || state.data.generatedAt;
+  $('#updated').textContent = t ? 'Stand ' + fullFmt.format(new Date(t)) : '';
+}
+
+async function loadReminders() {
+  try {
+    const list = await store.listReminders();
+    state.reminders = new Map(list.map((r) => [r.event_id, r]));
+  } catch (e) {
+    toast('Erinnerungen konnten nicht geladen werden: ' + e.message, 5000);
+  }
+  scheduleLocalReminders();
+}
+
+// ------------------------------------------------------------------ Filter
+function isFav(ev) {
+  const s = state.settings;
+  return s.favSports.includes(ev.sport) || s.favLeagues.includes(ev.league);
+}
+
+function decorate(ev) {
+  const bcs = broadcastsFor(ev);
+  return { ev, bcs, av: availability(bcs, state.settings.services) };
+}
+
+function visibleItems() {
+  const s = state.settings;
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const q = state.search.trim().toLowerCase();
+  const out = [];
+  for (const ev of state.data.events) {
+    if (Date.parse(ev.start) < startOfToday.getTime()) continue;
+    if (s.scope === 'favs' && !isFav(ev)) continue;
+    if (state.sportFilter && ev.sport !== state.sportFilter) continue;
+    if (q) {
+      const hay = `${ev.title} ${ev.subtitle} ${LEAGUE_BY_ID[ev.league]?.name || ''} ${ev.venue}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    const d = decorate(ev);
+    if (s.onlyAvailable && !['yes', 'maybe'].includes(d.av)) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ Ansichten
+function render() {
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+  const needsLogin = cloudEnabled && !store.user;
+  $('#tabbar').classList.toggle('hidden', needsLogin);
+  $('#refresh').classList.toggle('hidden', needsLogin);
+  if (state.recovery) return renderRecovery();
+  if (needsLogin) return renderAuth();
+  ({ plan: renderPlan, favs: renderFavs, services: renderServices, account: renderAccount })[state.tab]();
+}
+
+function renderAuth() {
+  const login = state.authMode === 'login';
+  const reset = state.authMode === 'reset';
+  $('#view').innerHTML = `
+    <div class="auth">
+      <h1>${reset ? 'Passwort vergessen' : login ? 'Anmelden' : 'Konto erstellen'}</h1>
+      <p class="muted">Deine Favoriten, Abos und Erinnerungen werden in deinem Konto gespeichert, auf allen Geräten.</p>
+      <form id="authForm" class="card">
+        ${!login && !reset ? '<label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required></label>' : ''}
+        <label class="field"><span>E-Mail</span><input class="input" type="email" name="email" autocomplete="email" required></label>
+        ${reset ? '' : `<label class="field"><span>Passwort${login ? '' : ' (mind. 6 Zeichen)'}</span><input class="input" type="password" name="password" minlength="6" autocomplete="${login ? 'current-password' : 'new-password'}" required></label>`}
+        <button class="btn btn-primary" style="width:100%;margin-top:8px" type="submit">${reset ? 'Link zum Zurücksetzen senden' : login ? 'Anmelden' : 'Konto erstellen'}</button>
+        <p id="authMsg" class="small" role="alert"></p>
+      </form>
+      <p class="small">
+        ${login ? '<a href="#" data-mode="register">Neu hier? Konto erstellen</a> · <a href="#" data-mode="reset">Passwort vergessen?</a>' : '<a href="#" data-mode="login">Schon ein Konto? Anmelden</a>'}
+      </p>
+    </div>`;
+  $('#view').querySelectorAll('[data-mode]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.authMode = a.dataset.mode; render(); }));
+  $('#authForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const msg = $('#authMsg');
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    msg.textContent = '';
+    try {
+      if (reset) {
+        await store.resetPassword(f.get('email'));
+        msg.textContent = 'Falls es ein Konto gibt, ist jetzt eine E-Mail mit Link unterwegs.';
+      } else if (login) {
+        await store.signIn(f.get('email'), f.get('password'));
+        await afterLogin();
+      } else {
+        const r = await store.signUp(f.get('email'), f.get('password'), f.get('name'));
+        if (r.needsConfirm) msg.textContent = 'Fast geschafft! Bitte klicke auf den Bestätigungslink in deiner E-Mail und melde dich dann hier an.';
+        else await afterLogin();
+      }
+    } catch (err) {
+      msg.textContent = err.message;
+      msg.style.color = 'var(--bad)';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function renderRecovery() {
+  $('#view').innerHTML = `
+    <div class="auth"><h1>Neues Passwort</h1>
+      <form id="pwForm" class="card">
+        <label class="field"><span>Neues Passwort (mind. 6 Zeichen)</span><input class="input" type="password" name="pw" minlength="6" autocomplete="new-password" required></label>
+        <button class="btn btn-primary" type="submit">Speichern</button>
+        <p id="pwMsg" class="small"></p>
+      </form></div>`;
+  $('#pwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await store.updatePassword(new FormData(e.target).get('pw'));
+      state.recovery = false;
+      toast('Passwort geändert');
+      await afterLogin();
+    } catch (err) { $('#pwMsg').textContent = err.message; }
+  });
+}
+
+function bcChip(b) {
+  const owned = state.settings.services.includes(b.svc) || state.settings.services.some((u) => (SERVICE_BY_ID[u]?.includes || []).includes(b.svc));
+  const cls = owned ? (b.partial ? 'bc own partial' : 'bc own') : 'bc';
+  const label = b.name + (b.partial ? ' (teilw.)' : '');
+  return `<span class="${cls}" title="${esc(b.note)}"><span class="flag">${FLAG[b.c] || ''}</span>${esc(label)}${owned ? ' ✓' : ''}</span>`;
+}
+
+function renderGapNotice() {
+  if (state.settings.scope !== 'favs') return '';
+  const ids = favLeagueIds();
+  const none = [], failed = [], thin = [];
+  for (const id of ids) {
+    const l = LEAGUE_BY_ID[id];
+    const st = state.data.status?.[id];
+    if (l.source.type === 'none') none.push(l);
+    else if (st && !st.ok) failed.push(l);
+    else if (l.source.type === 'tsdb') thin.push(l);
+  }
+  if (!none.length && !failed.length && !thin.length) return '';
+  const li = (l, extra) => `<li>${esc(l.name)}${extra ? ' – ' + extra : ''}</li>`;
+  return `<details class="notice warn"><summary>Hinweis: Bei ${none.length + failed.length + thin.length} deiner Favoriten fehlen Termine oder sind lückenhaft</summary>
+    <ul class="small">
+      ${none.map((l) => li(l, `keine kostenlose Datenquelle, <a href="${esc(l.source.link)}" target="_blank" rel="noopener">offizieller Kalender</a>`)).join('')}
+      ${failed.map((l) => li(l, 'Datenquelle hat beim letzten Laden nicht geantwortet')).join('')}
+      ${thin.map((l) => li(l, 'nur bis zu 3 Termine pro Tag (Gratis-Datenquelle)')).join('')}
+    </ul></details>`;
+}
+
+function renderPlan() {
+  const s = state.settings;
+  const noFavs = !s.favSports.length && !s.favLeagues.length;
+  const items = visibleItems();
+  const sportsInView = [...new Set(state.data.events.filter((e) => s.scope === 'all' || isFav(e)).map((e) => e.sport))];
+  let html = `
+    <div class="filters">
+      <div class="seg" role="tablist">
+        <button data-scope="favs" class="${s.scope === 'favs' ? 'on' : ''}">⭐ Favoriten</button>
+        <button data-scope="all" class="${s.scope === 'all' ? 'on' : ''}">Alle</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="onlyAv" ${s.onlyAvailable ? 'checked' : ''}> Nur mit meinen Sendern</label>
+      <input class="input search" id="search" type="search" placeholder="Suchen (Team, Liga …)" value="${esc(state.search)}">
+    </div>
+    <div class="chips">
+      <button class="chip ${!state.sportFilter ? 'on' : ''}" data-sport="">Alle Sportarten</button>
+      ${SPORTS.filter((sp) => sportsInView.includes(sp.id)).map((sp) => `<button class="chip ${state.sportFilter === sp.id ? 'on' : ''}" data-sport="${sp.id}">${sp.icon} ${esc(sp.name)}</button>`).join('')}
+    </div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--accent)"></span>mit deinen Sendern</span>
+      <span><span class="dot" style="background:var(--warn)"></span>vielleicht (Sender zeigt nur einen Teil)</span>
+      <span><span class="dot" style="background:var(--bad)"></span>nicht in deinen Abos</span>
+      <span><span class="dot" style="background:var(--chip-off)"></span>Sender unbekannt</span>
+    </div>`;
+
+  if (s.scope === 'favs' && noFavs) {
+    html += `<div class="empty"><p>Du hast noch keine Favoriten.</p><button class="btn btn-primary" data-goto="favs">⭐ Favoriten auswählen</button></div>`;
+    $('#view').innerHTML = html;
+    bindPlan();
+    return;
+  }
+  html += renderGapNotice();
+  if (!items.length) {
+    html += `<div class="empty">Keine Termine gefunden.${s.onlyAvailable ? '<br>Tipp: „Nur mit meinen Sendern“ ausschalten.' : ''}</div>`;
+  }
+  let lastDay = '';
+  const now = Date.now();
+  for (const { ev, bcs, av } of items.slice(0, state.limit)) {
+    const d = new Date(ev.start);
+    const dk = dayKey(d);
+    if (dk !== lastDay) { html += `<div class="day">${esc(dayLabel(d))}</div>`; lastDay = dk; }
+    const league = LEAGUE_BY_ID[ev.league];
+    const sport = SPORT_BY_ID[ev.sport];
+    const shown = bcs.filter((b) => s.countries.includes(b.c));
+    const past = ev.status === 'post' || Date.parse(ev.start) < now - 4 * 3600000;
+    const live = ev.status === 'in';
+    const rem = state.reminders.has(ev.id);
+    const open = state.expanded.has(ev.id);
+    html += `
+      <article class="ev av-${av} ${past ? 'past' : ''}" data-id="${esc(ev.id)}">
+        <div class="ev-time">${timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
+        <div>
+          <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
+          <div class="ev-title">${esc(ev.title)}</div>
+          ${ev.subtitle || ev.venue ? `<div class="ev-sub">${esc([ev.subtitle, ev.venue].filter(Boolean).join(' · '))}</div>` : ''}
+          <div class="bcs">${shown.length ? shown.map(bcChip).join('') : `<span class="bc-none">${bcs.length ? 'Sender nur in anderen Ländern bekannt' : 'Keine Senderinfo gefunden'}</span>`}</div>
+        </div>
+        <button class="bell ${rem ? 'on' : ''}" data-bell="${esc(ev.id)}" title="${rem ? 'Erinnerung entfernen' : 'Erinnern'}" aria-label="Erinnerung" ${past ? 'disabled' : ''}>${rem ? '🔔' : '🔕'}</button>
+        ${open ? renderDetails(ev, bcs) : ''}
+      </article>`;
+  }
+  if (items.length > state.limit) html += `<button class="btn more" id="more">Weitere ${Math.min(250, items.length - state.limit)} Termine anzeigen</button>`;
+  $('#view').innerHTML = html;
+  bindPlan();
+}
+
+function renderDetails(ev, bcs) {
+  const r = RIGHTS[ev.league];
+  const src = SOURCE_LABEL[LEAGUE_BY_ID[ev.league]?.source.type] || ev.src;
+  return `<div class="ev-details">
+    <div><b>${fullFmt.format(new Date(ev.start))} Uhr</b> (deine Ortszeit)</div>
+    ${bcs.length ? `<ul>${bcs.map((b) => `<li>${FLAG[b.c] || ''} <b>${esc(b.name)}</b>${b.partial ? ' (nur ein Teil der Spiele)' : ''}: ${esc(b.note)}${b.origin === 'rights' ? ' <span class="tag">laut Rechtevergabe</span>' : ' <span class="tag good">laut Datenquelle</span>'}</li>`).join('')}</ul>` : '<p>Für diesen Wettbewerb habe ich keine verlässliche Senderinfo gefunden.</p>'}
+    <div class="small muted">Termin-Quelle: ${esc(src)}${r?.sources?.length ? ' · Rechte-Quellen: ' + r.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') : ''}</div>
+    <div class="small muted">„Laut Rechtevergabe“ heißt: Der Sender hat die Rechte für diesen Sendeplatz. Kurzfristige Änderungen sind möglich.</div>
+  </div>`;
+}
+
+function bindPlan() {
+  const v = $('#view');
+  v.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => { state.settings.scope = b.dataset.scope; state.sportFilter = null; state.limit = 250; saveSettings(); render(); }));
+  v.querySelectorAll('[data-sport]').forEach((b) => b.addEventListener('click', () => { state.sportFilter = b.dataset.sport || null; state.limit = 250; render(); }));
+  v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.goto; render(); }));
+  $('#onlyAv')?.addEventListener('change', (e) => { state.settings.onlyAvailable = e.target.checked; saveSettings(); render(); });
+  const search = $('#search');
+  search?.addEventListener('input', (e) => {
+    state.search = e.target.value;
+    clearTimeout(bindPlan._t);
+    bindPlan._t = setTimeout(() => { render(); const el = $('#search'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250);
+  });
+  $('#more')?.addEventListener('click', () => { state.limit += 250; render(); });
+  v.querySelectorAll('.ev').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('a') || e.target.closest('.bell')) return;
+    const id = el.dataset.id;
+    state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
+    render();
+  }));
+  v.querySelectorAll('[data-bell]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleReminder(b.dataset.bell); }));
+}
+
+function renderFavs() {
+  const s = state.settings;
+  const all = SPORTS.every((sp) => s.favSports.includes(sp.id));
+  let html = `<h1>Favoriten</h1>
+    <p class="muted">Wähle ganze Sportarten oder einzelne Ligen. Im Zeitplan siehst du dann genau diese Termine.</p>
+    <div class="card row" style="border:1px solid var(--line)">
+      <div class="grow"><b>Alle Sportarten</b><div class="small muted">Alles anzeigen, was die Datenquellen hergeben</div></div>
+      <label class="switch"><input type="checkbox" id="allSports" ${all ? 'checked' : ''}><span></span></label>
+    </div>`;
+  for (const sp of SPORTS) {
+    const leagues = LEAGUES.filter((l) => l.sport === sp.id);
+    const whole = s.favSports.includes(sp.id);
+    const picked = leagues.filter((l) => s.favLeagues.includes(l.id)).length;
+    const open = state.openSports.has(sp.id);
+    html += `<div class="sport">
+      <div class="sport-head" data-open="${sp.id}">
+        <span style="font-size:20px">${sp.icon}</span>
+        <span class="name">${esc(sp.name)}</span>
+        <span class="count">${whole ? 'ganze Sportart' : picked ? picked + ' Ligen' : ''}</span>
+        <label class="switch" title="Ganze Sportart"><input type="checkbox" data-wsport="${sp.id}" ${whole ? 'checked' : ''}><span></span></label>
+        <span class="muted">${open ? '▴' : '▾'}</span>
+      </div>
+      ${open ? `<div class="sport-body">${leagues.map((l) => {
+        const t = l.source.type;
+        const tag = t === 'none' ? '<span class="tag bad">keine Datenquelle</span>' : t === 'tsdb' ? '<span class="tag warn">lückenhaft</span>' : '';
+        const hasRights = !!RIGHTS[l.id];
+        return `<label class="row"><input type="checkbox" data-league="${l.id}" ${whole || s.favLeagues.includes(l.id) ? 'checked' : ''} ${whole ? 'disabled' : ''}>
+          <span class="grow">${esc(l.name)}<br><span class="small muted">${hasRights ? 'Senderinfo DE vorhanden' : 'Senderinfo nur aus Datenquelle'}</span></span>${tag}</label>`;
+      }).join('')}</div>` : ''}
+    </div>`;
+  }
+  $('#view').innerHTML = html;
+  const v = $('#view');
+  $('#allSports').addEventListener('change', (e) => {
+    s.favSports = e.target.checked ? SPORTS.map((x) => x.id) : [];
+    saveSettings(); render();
+  });
+  v.querySelectorAll('[data-open]').forEach((h) => h.addEventListener('click', (e) => {
+    if (e.target.closest('.switch')) return;
+    const id = h.dataset.open;
+    state.openSports.has(id) ? state.openSports.delete(id) : state.openSports.add(id);
+    render();
+  }));
+  v.querySelectorAll('[data-wsport]').forEach((c) => c.addEventListener('change', (e) => {
+    const id = c.dataset.wsport;
+    s.favSports = e.target.checked ? [...new Set([...s.favSports, id])] : s.favSports.filter((x) => x !== id);
+    saveSettings(); render();
+  }));
+  v.querySelectorAll('[data-league]').forEach((c) => c.addEventListener('change', (e) => {
+    const id = c.dataset.league;
+    s.favLeagues = e.target.checked ? [...new Set([...s.favLeagues, id])] : s.favLeagues.filter((x) => x !== id);
+    saveSettings(); render();
+  }));
+}
+
+function renderServices() {
+  const s = state.settings;
+  let html = `<h1>Meine Sender</h1>
+    <p class="muted">Hake an, was du hast. Im Zeitplan werden Spiele grün markiert, die du damit sehen kannst. Free-TV ist schon angehakt.</p>
+    <h2>Senderinfos anzeigen für</h2>
+    <div class="card">${COUNTRIES.map((c) => `<label class="row"><input type="checkbox" data-country="${c.id}" ${s.countries.includes(c.id) ? 'checked' : ''}><span class="grow">${c.flag} ${esc(c.name)}</span></label>`).join('')}
+      <p class="small muted">Für Österreich und die Schweiz habe ich nur für einige Wettbewerbe gesicherte Rechte-Infos (z. B. Formel 1, NHL, Wintersport). Die USA-Angaben kommen pro Spiel direkt aus der ESPN-Datenquelle.</p></div>`;
+  for (const c of COUNTRIES) {
+    const list = SERVICES.filter((x) => x.countries[0] === c.id || (c.id === 'DE' && x.countries.includes('DE')));
+    const seen = new Set();
+    const uniq = list.filter((x) => (seen.has(x.id) ? false : seen.add(x.id)));
+    if (c.id !== 'DE') {
+      const filtered = uniq.filter((x) => !x.countries.includes('DE'));
+      if (!filtered.length) continue;
+      html += `<h2>${c.flag} ${esc(c.name)}</h2><div class="card">${filtered.map(svcRow).join('')}</div>`;
+    } else {
+      html += `<h2>${c.flag} Deutschland: Abos & Streaming</h2><div class="card">${uniq.filter((x) => !x.free).map(svcRow).join('')}</div>`;
+      html += `<h2>${c.flag} Deutschland: Free-TV</h2><div class="card">${uniq.filter((x) => x.free).map(svcRow).join('')}</div>`;
+    }
+  }
+  $('#view').innerHTML = html;
+  const v = $('#view');
+  v.querySelectorAll('[data-svc]').forEach((c) => c.addEventListener('change', (e) => {
+    const id = c.dataset.svc;
+    s.services = e.target.checked ? [...new Set([...s.services, id])] : s.services.filter((x) => x !== id);
+    saveSettings();
+  }));
+  v.querySelectorAll('[data-country]').forEach((c) => c.addEventListener('change', (e) => {
+    const id = c.dataset.country;
+    s.countries = e.target.checked ? [...new Set([...s.countries, id])] : s.countries.filter((x) => x !== id);
+    saveSettings();
+  }));
+}
+
+function svcRow(x) {
+  const inc = (x.includes || []).map((i) => SERVICE_BY_ID[i]?.name).filter(Boolean);
+  return `<label class="row"><input type="checkbox" data-svc="${x.id}" ${state.settings.services.includes(x.id) ? 'checked' : ''}>
+    <span class="grow">${esc(x.name)}${inc.length ? `<br><span class="small muted">enthält auch die Eurosport-Sender</span>` : ''}</span>
+    ${x.free ? '<span class="tag good">frei</span>' : ''}</label>`;
+}
+
+function pushSupport() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return isIOS && !isStandalone ? 'ios-install' : 'unsupported';
+  }
+  if (!cloudEnabled || !CONFIG.vapidPublicKey) return 'not-configured';
+  return Notification.permission; // default | granted | denied
+}
+
+async function renderAccount() {
+  const u = store.user;
+  const st = state.data.status || {};
+  const ps = pushSupport();
+  let pushHtml = '';
+  if (ps === 'ios-install') pushHtml = `<p>Auf dem iPhone funktionieren Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt: In Safari unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Danach die App von dort öffnen.</p>`;
+  else if (ps === 'unsupported') pushHtml = `<p>Dieser Browser unterstützt leider keine Push-Benachrichtigungen.</p>`;
+  else if (ps === 'not-configured') pushHtml = `<p>Push ist noch nicht eingerichtet (siehe Anleitung im README). Erinnerungen funktionieren solange nur, wenn die App geöffnet ist.</p>`;
+  else if (ps === 'denied') pushHtml = `<p>Du hast Benachrichtigungen für diese Seite blockiert. Bitte in den Browser-/Handy-Einstellungen wieder erlauben.</p>`;
+  else {
+    let subscribed = false;
+    try { subscribed = !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); } catch {}
+    pushHtml = subscribed
+      ? `<p>✅ Benachrichtigungen sind auf diesem Gerät aktiv.</p><button class="btn" id="pushTest">Test-Benachrichtigung</button> <button class="btn btn-ghost" id="pushOff">Auf diesem Gerät ausschalten</button>`
+      : `<p>Aktiviere Benachrichtigungen, damit du vor Spielen, bei denen du die 🔔 gedrückt hast, eine Nachricht bekommst.</p><button class="btn btn-primary" id="pushOn">Benachrichtigungen aktivieren</button>`;
+  }
+  const upcoming = [...state.reminders.values()].filter((r) => Date.parse(r.start_at) > Date.now() - 3600000).sort((a, b) => a.start_at.localeCompare(b.start_at));
+  const statusRows = LEAGUES.map((l) => {
+    const x = st[l.id];
+    const label = !x ? '<span class="tag">noch nicht geladen</span>' : x.none ? '<span class="tag bad">keine Quelle</span>' : x.ok ? `<span class="tag good">${x.count} Termine</span>` : `<span class="tag bad">Fehler</span>`;
+    return `<tr><td>${esc(l.name)}</td><td>${esc(SOURCE_LABEL[l.source.type])}</td><td>${label}${x?.error && !x.none ? `<div class="small muted">${esc(x.error)}</div>` : ''}</td></tr>`;
+  }).join('');
+
+  $('#view').innerHTML = `<h1>Konto</h1>
+    <div class="card">
+      ${u?.local ? '<p><b>Nur auf diesem Gerät</b><br><span class="muted small">Konten sind noch nicht eingerichtet. Deine Auswahl wird nur in diesem Browser gespeichert.</span></p>'
+        : `<p>Angemeldet als <b>${esc(u?.user_metadata?.display_name || '')}</b><br><span class="muted">${esc(u?.email || '')}</span></p><button class="btn btn-danger" id="logout">Abmelden</button>`}
+    </div>
+    <h2>🔔 Benachrichtigungen</h2>
+    <div class="card">${pushHtml}
+      <label class="field" style="max-width:260px"><span>Wie lange vorher erinnern?</span>
+        <select class="input" id="lead">${[5, 10, 15, 30, 60, 120].map((m) => `<option value="${m}" ${state.settings.leadMinutes === m ? 'selected' : ''}>${m < 60 ? m + ' Minuten' : m / 60 + ' Stunde' + (m > 60 ? 'n' : '')}</option>`).join('')}</select></label>
+      <p class="small muted">Die Nachricht kommt ungefähr zu diesem Zeitpunkt. Sie kann um einige Minuten schwanken, weil der kostenlose Zeitgeber von GitHub nicht ganz pünktlich ist.</p>
+    </div>
+    <h2>Meine Erinnerungen (${upcoming.length})</h2>
+    <div class="card">${upcoming.length ? upcoming.map((r) => `<div class="row"><span class="grow"><b>${esc(r.title)}</b><br><span class="small muted">${fullFmt.format(new Date(r.start_at))} Uhr${r.info ? ' · ' + esc(r.info) : ''}${r.sent_at ? ' · gesendet' : ''}</span></span><button class="btn btn-ghost" data-unrem="${esc(r.event_id)}">Entfernen</button></div>`).join('') : '<p class="muted">Noch keine. Tippe im Zeitplan auf 🔕 bei einem Spiel.</p>'}</div>
+    <h2>Datenquellen & Stand</h2>
+    <div class="card">
+      <p class="small">Letzter täglicher Abruf: <b>${state.data.generatedAt ? fullFmt.format(new Date(state.data.generatedAt)) + ' Uhr' : 'noch keiner'}</b>${state.data.liveAt ? ` · zuletzt live aktualisiert: ${fullFmt.format(new Date(state.data.liveAt))} Uhr` : ''}</p>
+      <p class="small muted">Senderangaben für Deutschland, Österreich und die Schweiz stammen aus der Rechtevergabe (Saison 2026/27), weil es dafür keine kostenlose Schnittstelle pro Spiel gibt. Sie gelten für den Sendeplatz, kurzfristige Änderungen sind möglich. USA-Sender kommen pro Spiel von ESPN.</p>
+      <details><summary class="small">Status aller Wettbewerbe anzeigen</summary><table class="table"><tr><th>Wettbewerb</th><th>Quelle</th><th>Status</th></tr>${statusRows}</table></details>
+    </div>`;
+
+  const v = $('#view');
+  $('#logout')?.addEventListener('click', async () => { await store.signOut(); state.tab = 'plan'; render(); });
+  $('#lead').addEventListener('change', (e) => { state.settings.leadMinutes = Number(e.target.value); saveSettings(); toast('Gilt für neue Erinnerungen'); });
+  $('#pushOn')?.addEventListener('click', async () => { await enablePush(); render(); });
+  $('#pushOff')?.addEventListener('click', async () => {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub) { await store.removePushSubscription(sub.endpoint); await sub.unsubscribe(); }
+    toast('Benachrichtigungen auf diesem Gerät aus'); render();
+  });
+  $('#pushTest')?.addEventListener('click', async () => {
+    const reg = await navigator.serviceWorker.ready;
+    reg.showNotification('Sport-TV-Plan', { body: 'So sieht eine Erinnerung aus. 👍', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+  });
+  v.querySelectorAll('[data-unrem]').forEach((b) => b.addEventListener('click', async () => {
+    await store.removeReminder(b.dataset.unrem);
+    state.reminders.delete(b.dataset.unrem);
+    render();
+  }));
+}
+
+// ------------------------------------------------------------------ Erinnerungen & Push
+function urlB64ToUint8Array(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function enablePush() {
+  const ps = pushSupport();
+  if (ps === 'ios-install') { toast('Zuerst „Zum Home-Bildschirm“ hinzufügen (siehe Konto).', 5000); return false; }
+  if (!['default', 'granted'].includes(ps)) return false;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt.'); return false; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(CONFIG.vapidPublicKey) });
+    await store.savePushSubscription(sub);
+    toast('Benachrichtigungen sind aktiv ✅');
+    return true;
+  } catch (e) {
+    toast('Aktivieren fehlgeschlagen: ' + e.message, 6000);
+    return false;
+  }
+}
+
+async function toggleReminder(id) {
+  const ev = state.data.events.find((e) => e.id === id);
+  if (!ev) return;
+  try {
+    if (state.reminders.has(id)) {
+      await store.removeReminder(id);
+      state.reminders.delete(id);
+      toast('Erinnerung entfernt');
+    } else {
+      const bcs = broadcastsFor(ev);
+      const mine = bcs.filter((b) => state.settings.services.includes(b.svc));
+      const info = (mine.length ? mine : bcs.filter((b) => b.c === 'DE')).map((b) => b.name).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(' / ');
+      const league = LEAGUE_BY_ID[ev.league]?.name || '';
+      const r = { event_id: id, title: `${league}: ${ev.title}`.slice(0, 200), start_at: ev.start, info, lead_minutes: state.settings.leadMinutes };
+      await store.addReminder(r);
+      state.reminders.set(id, r);
+      const ps = pushSupport();
+      let subscribed = false;
+      if (['default', 'granted'].includes(ps)) {
+        try { subscribed = !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); } catch {}
+        if (!subscribed) subscribed = await enablePush();
+      }
+      toast(subscribed ? `🔔 Erinnerung ${state.settings.leadMinutes} Min. vorher` : '🔔 Gemerkt. Für Handy-Nachrichten Push im Konto aktivieren.', 4000);
+    }
+  } catch (e) {
+    toast('Fehler: ' + e.message, 5000);
+  }
+  scheduleLocalReminders();
+  render();
+}
+
+// Ohne Push (lokaler Modus): Erinnerung, solange die Seite offen ist.
+let localTimers = [];
+function scheduleLocalReminders() {
+  localTimers.forEach(clearTimeout);
+  localTimers = [];
+  if (cloudEnabled && CONFIG.vapidPublicKey) return;
+  for (const r of state.reminders.values()) {
+    const due = Date.parse(r.start_at) - (r.lead_minutes || 15) * 60000 - Date.now();
+    if (due < 0 || due > 2 ** 31 - 1) continue;
+    localTimers.push(setTimeout(async () => {
+      try {
+        if (Notification.permission === 'granted') (await navigator.serviceWorker.ready).showNotification(r.title, { body: 'Beginnt gleich' + (r.info ? ' · ' + r.info : ''), icon: 'icons/icon-192.png' });
+        else toast(`⏰ ${r.title} beginnt gleich`, 10000);
+      } catch { toast(`⏰ ${r.title} beginnt gleich`, 10000); }
+    }, due));
+  }
+}
+
+// ------------------------------------------------------------------ Start
+async function afterLogin() {
+  try {
+    state.settings = await store.loadSettings();
+  } catch (e) {
+    toast('Einstellungen konnten nicht geladen werden: ' + e.message, 6000);
+  }
+  await loadReminders();
+  if (!state.settings.favSports.length && !state.settings.favLeagues.length) state.tab = 'favs';
+  render();
+}
+
+async function main() {
+  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.tab; window.scrollTo(0, 0); render(); }));
+  $('#refresh').addEventListener('click', refreshAll);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  $('#view').innerHTML = '<div class="empty">Lade …</div>';
+  const [user] = await Promise.all([
+    store.init((event) => {
+      if (event === 'PASSWORD_RECOVERY') { state.recovery = true; render(); }
+      if (event === 'SIGNED_OUT') render();
+    }),
+    loadData(),
+  ]);
+  if (user) await afterLogin();
+  else render();
+
+  // Täglich frische Daten, auch wenn die App lange offen ist
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const age = Date.now() - Date.parse(state.data.generatedAt || 0);
+    if (age > 6 * 3600000) loadData().then(render);
+  });
+}
+
+main();

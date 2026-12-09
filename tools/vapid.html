@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push-Schlüssel erzeugen</title><link rel="stylesheet" href="../css/app.css"></head>
+<body style="padding:0"><main class="view">
+<h1>Push-Schlüssel erzeugen</h1>
+<p>Diese Seite erzeugt die zwei Schlüssel, die für Handy-Benachrichtigungen nötig sind. Sie werden <b>nur hier in deinem Browser</b> berechnet und nirgends hingeschickt.</p>
+<button class="btn btn-primary" id="gen">Schlüssel erzeugen</button>
+<div id="out" class="hidden">
+  <label class="field"><span><b>VAPID_PUBLIC_KEY</b> (öffentlich, kommt zu den GitHub-„Variables“)</span><input class="input" id="pub" readonly onclick="this.select()"></label>
+  <label class="field"><span><b>VAPID_PRIVATE_KEY</b> (geheim, kommt zu den GitHub-„Secrets“ und nirgendwo sonst hin)</span><input class="input" id="priv" readonly onclick="this.select()"></label>
+  <p class="notice warn">Den geheimen Schlüssel nicht weitergeben. Wenn du die Seite neu lädst, entstehen neue Schlüssel, dann bitte beide neu eintragen.</p>
+</div>
+<script>
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+document.getElementById('gen').onclick = async () => {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('raw', kp.publicKey); // 65 Bytes, unkomprimiert
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  document.getElementById('pub').value = b64u(raw);
+  document.getElementById('priv').value = jwk.d;
+  document.getElementById('out').classList.remove('hidden');
+};
+</script>
+</main></body></html>
