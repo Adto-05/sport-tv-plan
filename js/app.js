@@ -4,6 +4,7 @@ import { SPORTS, LEAGUES, SPORT_BY_ID, LEAGUE_BY_ID, SOURCE_LABEL } from '../sha
 import { SERVICES, COUNTRIES, SERVICE_BY_ID } from '../shared/services.js';
 import { RIGHTS } from '../shared/rights.js';
 import { broadcastsFor, availability } from '../shared/broadcast.js';
+import { loadTicker, renderTicker, externalTicker, hasOwnTicker } from './ticker.js';
 import { fetchLeague, fetchLeagueLive, BROWSER_SOURCES, LIVE_SOURCES, defaultWindow } from '../shared/sources.js';
 
 // ------------------------------------------------------------------ Hilfen
@@ -164,11 +165,11 @@ function scoreLine(ev) {
 function renderLiveNow(items) {
   const live = items.filter(({ ev }) => isLive(ev));
   if (!live.length) return '';
-  return `<section class="livenow"><div class="livenow-h"><span class="live">LIVE</span> Jetzt live <span class="small muted">· aktualisiert sich jede Minute</span></div>
+  return `<section class="livenow"><div class="livenow-h"><span class="live">LIVE</span> Jetzt live <span class="small muted">· aktualisiert sich jede Minute · antippen für Liveticker</span></div>
     ${live.map(({ ev, bcs }) => {
       const shown = bcs.filter((b) => state.settings.countries.includes(b.c));
       const league = LEAGUE_BY_ID[ev.league];
-      return `<div class="lv" data-id="${esc(ev.id)}">
+      return `<div class="lv" role="button" tabindex="0" data-id="${esc(ev.id)}">
         <div class="lv-league">${SPORT_BY_ID[ev.sport]?.icon || ''} ${esc(league?.name || '')}${ev.clock ? ` · <b>${esc(ev.clock)}</b>` : ''}</div>
         ${ev.home && ev.away && ev.score
           ? `<div class="lv-row"><span class="lv-team">${esc(ev.home)}</span><span class="lv-score">${esc(ev.score.h)} : ${esc(ev.score.a)}</span><span class="lv-team r">${esc(ev.away)}</span></div>`
@@ -422,15 +423,84 @@ function renderPlan() {
   bindPlan();
 }
 
+// Welche eigenen Dienste zeigen dieses Spiel? -> Knöpfe "Ansehen bei …"
+function watchOptions(bcs) {
+  const mine = state.settings.services;
+  const out = new Map();
+  for (const b of bcs) {
+    if (!b.svc || !state.settings.countries.includes(b.c)) continue;
+    let svc = mine.includes(b.svc) ? b.svc : mine.find((u) => (SERVICE_BY_ID[u]?.includes || []).includes(b.svc));
+    const s = SERVICE_BY_ID[svc];
+    if (!s?.watch || out.has(svc)) continue;
+    out.set(svc, { svc, name: s.name.replace(/ \(.*\)$/, ''), url: s.watch, partial: b.partial });
+  }
+  return [...out.values()].sort((a, b) => a.partial - b.partial);
+}
+
+function renderActions(ev, bcs) {
+  const w = watchOptions(bcs);
+  const past = ev.status === 'post';
+  return `<div class="actions">
+    ${!past ? w.map((o) => `<a class="btn btn-watch" href="${esc(o.url)}" target="_blank" rel="noopener">▶ Ansehen bei ${esc(o.name)}${o.partial ? ' (evtl.)' : ''}</a>`).join('') : ''}
+    <button class="btn btn-ticker" data-ticker="${esc(ev.id)}">📋 ${hasOwnTicker(ev) ? 'Liveticker' : 'Liveticker / Ergebnisse'}</button>
+  </div>
+  ${!past && !w.length && bcs.length ? '<div class="small muted">Keiner deiner Dienste zeigt dieses Spiel (laut unseren Daten).</div>' : ''}`;
+}
+
 function renderDetails(ev, bcs) {
   const r = RIGHTS[ev.league];
   const src = SOURCE_LABEL[LEAGUE_BY_ID[ev.league]?.source.type] || ev.src;
   return `<div class="ev-details">
+    ${renderActions(ev, bcs)}
     <div><b>${ev.timeUnknown ? dayFmt.format(new Date(ev.start)) + ', Uhrzeit laut Veranstalter noch offen' : fullFmt.format(new Date(ev.start)) + ' Uhr'}</b>${ev.timeUnknown ? '' : ' (deine Ortszeit)'}</div>
     ${bcs.length ? `<ul>${bcs.map((b) => `<li>${FLAG[b.c] || ''} <b>${esc(b.name)}</b>${b.partial ? ' (nur ein Teil der Spiele)' : ''}: ${esc(b.note)}${b.origin === 'rights' ? ' <span class="tag">laut Rechtevergabe</span>' : ' <span class="tag good">laut Datenquelle</span>'}</li>`).join('')}</ul>` : '<p>Für diesen Wettbewerb habe ich keine verlässliche Senderinfo gefunden.</p>'}
     <div class="small muted">Termin-Quelle: ${esc(src)}${r?.sources?.length ? ' · Rechte-Quellen: ' + r.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') : ''}</div>
     <div class="small muted">„Laut Rechtevergabe“ heißt: Der Sender hat die Rechte für diesen Sendeplatz. Kurzfristige Änderungen sind möglich.</div>
   </div>`;
+}
+
+// ------------------------------------------------------------------ Liveticker-Fenster
+const tk = { ev: null, timer: null };
+async function openTicker(id) {
+  const ev = state.data.events.find((e) => e.id === id);
+  if (!ev) return;
+  tk.ev = ev;
+  let sheet = $('#sheet');
+  if (!sheet) {
+    sheet = document.createElement('div');
+    sheet.id = 'sheet';
+    sheet.className = 'sheet-wrap';
+    sheet.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Liveticker"><div class="sheet-bar"><b>Liveticker</b><button class="sheet-x" aria-label="Schließen">✕</button></div><div class="sheet-body"></div></div>';
+    document.body.appendChild(sheet);
+    sheet.addEventListener('click', (e) => { if (e.target === sheet || e.target.closest('.sheet-x')) closeTicker(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTicker(); });
+  }
+  sheet.classList.add('open');
+  document.body.classList.add('noscroll');
+  sheet.querySelector('.sheet-body').innerHTML = '<p class="muted">Lade Ticker …</p>';
+  await refreshTicker();
+}
+
+async function refreshTicker() {
+  const ev = tk.ev;
+  const body = $('#sheet .sheet-body');
+  if (!ev || !body) return;
+  let t = null;
+  let err = '';
+  if (hasOwnTicker(ev)) {
+    try { t = await loadTicker(ev); } catch (e) { err = e.message; }
+  }
+  if (tk.ev !== ev) return;
+  body.innerHTML = renderTicker(ev, t, externalTicker(ev)) + (err ? `<p class="small muted">Ticker gerade nicht erreichbar (${esc(err)}).</p>` : '');
+  clearTimeout(tk.timer);
+  if (t?.live) tk.timer = setTimeout(refreshTicker, 30000);
+}
+
+function closeTicker() {
+  tk.ev = null;
+  clearTimeout(tk.timer);
+  $('#sheet')?.classList.remove('open');
+  document.body.classList.remove('noscroll');
 }
 
 // Ziel für den Pfeil: erstes laufendes Spiel im Zeitplan, sonst das nächste anstehende
@@ -475,12 +545,14 @@ function bindPlan() {
   });
   updateJump();
   v.querySelectorAll('.ev').forEach((el) => el.addEventListener('click', (e) => {
-    if (e.target.closest('a') || e.target.closest('.bell')) return;
+    if (e.target.closest('a') || e.target.closest('.bell') || e.target.closest('.actions')) return;
     const id = el.dataset.id;
     state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
     render();
   }));
   v.querySelectorAll('[data-bell]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleReminder(b.dataset.bell); }));
+  v.querySelectorAll('[data-ticker]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openTicker(b.dataset.ticker); }));
+  v.querySelectorAll('.lv').forEach((el) => el.addEventListener('click', () => openTicker(el.dataset.id)));
 }
 
 function renderFavs() {

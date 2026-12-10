@@ -105,3 +105,16 @@ test('Live-Stand aus OpenLigaDB und ESPN', async () => {
   assert.deepEqual(e.score, { h: '0', a: '1' });
   assert.equal(e.clock, "20'");
 });
+
+test('Ticker: ESPN-Fußball und OpenLigaDB', async () => {
+  globalThis.window ??= undefined;
+  const { espnTickerItems, oldbTickerItems } = await import('../js/ticker.js');
+  const items = espnTickerItems({ sport: 'fussball' }, { keyEvents: [
+    { type: { type: 'kickoff' }, clock: { displayValue: '' } },
+    { type: { type: 'goal' }, clock: { displayValue: "12'" }, participants: [{ athlete: { displayName: 'Kane' } }], team: { displayName: 'Bayern' } },
+  ] });
+  assert.equal(items[0].text, 'Tor: Kane (Bayern)');
+  assert.equal(items[1].text, 'Anpfiff');
+  const o = oldbTickerItems({ goals: [{ matchMinute: 30, goalGetterName: 'Müller', scoreTeam1: 1, scoreTeam2: 0 }] });
+  assert.equal(o[0].score, '1:0');
+});
