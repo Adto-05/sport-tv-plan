@@ -10,6 +10,12 @@ export const DEFAULT_SETTINGS = {
   leadMinutes: 15,
   scope: 'favs', // favs | all
   onlyAvailable: false,
+  onlyFree: false,
+  theme: 'dark', // dark | light | auto
+  fontScale: 1,
+  digest: false, // morgendliche Übersicht per Push
+  favTeams: [], // Lieblingsteams für Tor-/Endstand-Push
+  goalPush: true,
 };
 
 export const cloudEnabled = !!(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey);

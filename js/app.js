@@ -54,7 +54,17 @@ const state = {
 };
 
 let saveTimer = null;
+// Darstellung: Hell/Dunkel und Schriftgröße
+function applyDisplay() {
+  const s = state.settings;
+  document.documentElement.dataset.theme = s.theme || 'dark';
+  document.documentElement.style.setProperty('--fs', String(s.fontScale || 1));
+  const dark = s.theme === 'dark' || (s.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1116' : '#f4f6f9');
+}
+
 function saveSettings() {
+  applyDisplay();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try { await store.saveSettings(state.settings); } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 5000); }
@@ -245,6 +255,7 @@ function visibleItems() {
     }
     const d = decorate(ev);
     if (s.onlyAvailable && !['yes', 'maybe'].includes(d.av)) continue;
+    if (s.onlyFree && !d.bcs.some((b) => SERVICE_BY_ID[b.svc]?.free && s.countries.includes(b.c))) continue;
     out.push(d);
   }
   return out;
@@ -367,6 +378,7 @@ function renderPlan() {
         <button data-scope="all" class="${s.scope === 'all' ? 'on' : ''}">Alle</button>
       </div>
       <label class="toggle"><input type="checkbox" id="onlyAv" ${s.onlyAvailable ? 'checked' : ''}> Nur mit meinen Sendern</label>
+      <label class="toggle"><input type="checkbox" id="onlyFree" ${s.onlyFree ? 'checked' : ''}> Nur Free-TV</label>
       <input class="input search" id="search" type="search" placeholder="Suchen (Team, Liga …)" value="${esc(state.search)}">
     </div>
     <div class="chips">
@@ -389,7 +401,7 @@ function renderPlan() {
   html += renderLiveNow(items);
   html += renderGapNotice();
   if (!items.length) {
-    html += `<div class="empty">Keine Termine gefunden.${s.onlyAvailable ? '<br>Tipp: „Nur mit meinen Sendern“ ausschalten.' : ''}</div>`;
+    html += `<div class="empty">Keine Termine gefunden.${s.onlyAvailable ? '<br>Tipp: „Nur mit meinen Sendern“ ausschalten.' : ''}${s.onlyFree ? '<br>Tipp: „Nur Free-TV“ ausschalten.' : ''}</div>`;
   }
   let lastDay = '';
   const now = Date.now();
@@ -528,6 +540,7 @@ function bindPlan() {
   v.querySelectorAll('[data-sport]').forEach((b) => b.addEventListener('click', () => { state.sportFilter = b.dataset.sport || null; state.limit = 250; render(); }));
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.goto; render(); }));
   $('#onlyAv')?.addEventListener('change', (e) => { state.settings.onlyAvailable = e.target.checked; saveSettings(); render(); });
+  $('#onlyFree')?.addEventListener('change', (e) => { state.settings.onlyFree = e.target.checked; saveSettings(); render(); });
   const search = $('#search');
   search?.addEventListener('input', (e) => {
     state.search = e.target.value;
@@ -687,6 +700,11 @@ async function renderAccount() {
       ${u?.local ? '<p><b>Nur auf diesem Gerät</b><br><span class="muted small">Konten sind noch nicht eingerichtet. Deine Auswahl wird nur in diesem Browser gespeichert.</span></p>'
         : `<p>Angemeldet als <b>${esc(u?.user_metadata?.display_name || '')}</b><br><span class="muted">${esc(u?.email || '')}</span></p><button class="btn btn-danger" id="logout">Abmelden</button>`}
     </div>
+    <h2>🎨 Darstellung</h2>
+    <div class="card">
+      <div class="field"><span>Farben</span><div class="seg" id="themeSeg">${[['dark', '🌙 Dunkel'], ['light', '☀️ Hell'], ['auto', 'Wie Handy']].map(([k, l]) => `<button data-theme="${k}" class="${(state.settings.theme || 'dark') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="field"><span>Schriftgröße</span><div class="seg" id="fsSeg">${[[1, 'Normal'], [1.15, 'Groß'], [1.3, 'Sehr groß']].map(([k, l]) => `<button data-fs="${k}" class="${(state.settings.fontScale || 1) === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    </div>
     <h2>🔔 Benachrichtigungen</h2>
     <div class="card">${pushHtml}
       <label class="field" style="max-width:260px"><span>Wie lange vorher erinnern?</span>
@@ -704,6 +722,8 @@ async function renderAccount() {
 
   const v = $('#view');
   $('#logout')?.addEventListener('click', async () => { await store.signOut(); state.tab = 'plan'; render(); });
+  v.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => { state.settings.theme = b.dataset.theme; saveSettings(); render(); }));
+  v.querySelectorAll('[data-fs]').forEach((b) => b.addEventListener('click', () => { state.settings.fontScale = Number(b.dataset.fs); saveSettings(); render(); }));
   $('#lead').addEventListener('change', (e) => { state.settings.leadMinutes = Number(e.target.value); saveSettings(); toast('Gilt für neue Erinnerungen'); });
   $('#pushOn')?.addEventListener('click', async () => { await enablePush(); render(); });
   $('#pushOff')?.addEventListener('click', async () => {
@@ -806,6 +826,7 @@ async function afterLogin() {
   } catch (e) {
     toast('Einstellungen konnten nicht geladen werden: ' + e.message, 6000);
   }
+  applyDisplay();
   await loadReminders();
   if (!state.settings.favSports.length && !state.settings.favLeagues.length) state.tab = 'favs';
   render();
