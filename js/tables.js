@@ -74,9 +74,13 @@ export async function loadResults(id, days = 7, now = Date.now()) {
   const l = LEAGUE_BY_ID[id];
   const out = [];
   if (l.source.type === 'espn') {
-    const j = await getJson(`https://site.api.espn.com/apis/site/v2/sports/${l.source.path}/scoreboard?dates=${ymd(now - days * DAY)}-${ymd(now)}&limit=300`);
-    for (const e of j.events || []) {
-      if (e.status?.type?.state !== 'post') continue;
+    // ESPN kann nur ganze Monate (JJJJMM); bei Monatswechsel beide holen
+    const months = [...new Set([ymd(now - days * DAY).slice(0, 6), ymd(now).slice(0, 6)])];
+    const evs = [];
+    for (const m of months) evs.push(...((await getJson(`https://site.api.espn.com/apis/site/v2/sports/${l.source.path}/scoreboard?dates=${m}&limit=1000`)).events || []));
+    for (const e of evs) {
+      const t = Date.parse(e.date);
+      if (e.status?.type?.state !== 'post' || t < now - days * DAY || t > now) continue;
       const c = e.competitions?.[0];
       const h = c?.competitors?.find((x) => x.homeAway === 'home');
       const a = c?.competitors?.find((x) => x.homeAway === 'away');
