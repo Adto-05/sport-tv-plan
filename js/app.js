@@ -53,6 +53,8 @@ const state = {
   authMode: 'login',
   recovery: false,
   loading: false,
+  groups: { ready: false, groups: [] },
+  watching: [],
 };
 
 let saveTimer = null;
@@ -200,7 +202,7 @@ async function refreshAll() {
   try {
     await loadData();
     const res = await liveRefresh();
-    await loadReminders();
+    await Promise.all([loadReminders(), loadGroups()]);
     let msg = 'Zeitplan aktualisiert';
     if (res.total) msg += ` · ${res.ok} von ${res.total} Ligen live neu geladen`;
     if (res.failed.length) msg += ` · Fehler bei: ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? ' …' : ''}`;
@@ -425,6 +427,7 @@ function renderPlan() {
           <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
           <div class="ev-title">${ev.score && ev.home && ev.away ? `${esc(ev.home)} ${scoreLine(ev)} ${esc(ev.away)}` : esc(ev.title)}${live && ev.clock ? ` <span class="clock">${esc(ev.clock)}</span>` : ''}</div>
           ${ev.subtitle || ev.venue ? `<div class="ev-sub">${esc([ev.subtitle, ev.venue].filter(Boolean).join(' · '))}</div>` : ''}
+          ${(() => { const w = watchersOf(ev); const n = [...(w.me ? ['du'] : []), ...w.others]; return n.length ? `<div class="watchers">👀 ${esc(n.join(', '))} ${n.length === 1 && w.me ? 'schaust' : 'schaut'}</div>` : ''; })()}
           <div class="bcs">${shown.length ? shown.map(bcChip).join('') : `<span class="bc-none">${bcs.length ? 'Sender nur in anderen Ländern bekannt' : 'Keine Senderinfo gefunden'}</span>`}</div>
         </div>
         <button class="bell ${rem ? 'on' : ''}" data-bell="${esc(ev.id)}" title="${rem ? 'Erinnerung entfernen' : 'Erinnern'}" aria-label="Erinnerung" ${past ? 'disabled' : ''}>${rem ? '🔔' : '🔕'}</button>
@@ -456,6 +459,7 @@ function renderActions(ev, bcs) {
   const past = ev.status === 'post';
   return `<div class="actions">
     ${!past ? w.map((o) => `<a class="btn btn-watch" href="${esc(o.url)}" target="_blank" rel="noopener">▶ Ansehen bei ${esc(o.name)}${o.partial ? ' (evtl.)' : ''}</a>`).join('') : ''}
+    ${state.groups.ready && state.groups.groups.length && !past ? `<button class="btn ${watchersOf(ev).me ? 'btn-watching on' : ''}" data-watching="${esc(ev.id)}">👀 ${watchersOf(ev).me ? 'Ich schaue das ✓' : 'Ich schaue das'}</button>` : ''}
     <button class="btn btn-ticker" data-ticker="${esc(ev.id)}">📋 ${hasOwnTicker(ev) ? 'Liveticker' : 'Liveticker / Ergebnisse'}</button>
   </div>
   ${!past && !w.length && bcs.length ? '<div class="small muted">Keiner deiner Dienste zeigt dieses Spiel (laut unseren Daten).</div>' : ''}`;
@@ -471,6 +475,79 @@ function renderDetails(ev, bcs) {
     <div class="small muted">Termin-Quelle: ${esc(src)}${r?.sources?.length ? ' · Rechte-Quellen: ' + r.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') : ''}</div>
     <div class="small muted">„Laut Rechtevergabe“ heißt: Der Sender hat die Rechte für diesen Sendeplatz. Kurzfristige Änderungen sind möglich.</div>
   </div>`;
+}
+
+// ------------------------------------------------------------------ Gruppen: wer schaut was
+async function loadGroups() {
+  if (!cloudEnabled || !store.user) return;
+  try {
+    state.groups = await store.listGroups();
+    state.watching = state.groups.ready ? await store.listWatching() : [];
+  } catch (e) { console.warn(e); }
+}
+
+function memberName(uid) {
+  for (const g of state.groups.groups) {
+    const m = g.members.find((x) => x.user_id === uid);
+    if (m) return m.name;
+  }
+  return null;
+}
+
+function watchersOf(ev) {
+  const me = store.user?.id;
+  const ids = state.watching.filter((w) => w.event_id === ev.id).map((w) => w.user_id);
+  return { me: ids.includes(me), others: ids.filter((u) => u !== me).map(memberName).filter(Boolean) };
+}
+
+async function toggleWatching(id) {
+  const ev = state.data.events.find((e) => e.id === id);
+  if (!ev) return;
+  const on = !watchersOf(ev).me;
+  try {
+    await store.setWatching(ev, on);
+    if (on) state.watching.push({ user_id: store.user.id, event_id: ev.id, title: ev.title, start_at: ev.start });
+    else state.watching = state.watching.filter((w) => !(w.user_id === store.user.id && w.event_id === ev.id));
+    toast(on ? '👀 Deine Gruppe sieht jetzt, dass du das schaust' : 'Ausgetragen');
+  } catch (e) { toast(e.message, 5000); }
+  render();
+}
+
+function renderGroupsCard() {
+  if (!cloudEnabled) return '<p class="muted">Gruppen gibt es nur mit Konto.</p>';
+  if (!state.groups.ready) return '<p class="muted">Gruppen sind noch nicht eingerichtet. Der App-Betreiber muss dafür einmal <b>supabase/groups.sql</b> in Supabase ausführen.</p>';
+  const gs = state.groups.groups;
+  return `<p class="small muted">In einer Gruppe seht ihr gegenseitig, wer welches Spiel schaut (👀 im Spiel antippen).</p>
+    ${gs.map((g) => `<div class="group"><div class="row"><span class="grow"><b>${esc(g.name)}</b><br><span class="small muted">${g.members.map((m) => esc(m.name)).join(', ')}</span></span>
+      <button class="btn" data-share="${esc(g.code)}" data-gname="${esc(g.name)}">Einladen · Code ${esc(g.code)}</button>
+      <button class="btn btn-ghost" data-leave="${esc(g.id)}">Austreten</button></div></div>`).join('')}
+    <div class="row"><input class="input grow" id="gName" maxlength="60" placeholder="Name der neuen Gruppe (z. B. Familie)"><button class="btn btn-primary" id="gCreate">Gruppe anlegen</button></div>
+    <div class="row"><input class="input grow" id="gCode" maxlength="6" placeholder="Code einer Gruppe (6 Zeichen)" autocapitalize="characters"><button class="btn" id="gJoin">Beitreten</button></div>`;
+}
+
+function bindGroups(v) {
+  const reload = async () => { await loadGroups(); render(); };
+  $('#gCreate')?.addEventListener('click', async () => {
+    const name = $('#gName').value.trim();
+    if (!name) return toast('Bitte einen Namen eingeben');
+    try { const g = await store.createGroup(name); toast(`Gruppe angelegt. Code: ${g.code}`, 6000); await reload(); } catch (e) { toast(e.message, 5000); }
+  });
+  $('#gJoin')?.addEventListener('click', async () => {
+    const code = $('#gCode').value.trim();
+    if (code.length < 6) return toast('Der Code hat 6 Zeichen');
+    try { const g = await store.joinGroup(code); toast(`Willkommen in „${g.name}“`); await reload(); } catch (e) { toast(e.message, 5000); }
+  });
+  v.querySelectorAll('[data-leave]').forEach((b) => b.addEventListener('click', async () => {
+    try { await store.leaveGroup(b.dataset.leave); toast('Gruppe verlassen'); await reload(); } catch (e) { toast(e.message, 5000); }
+  }));
+  v.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', async () => {
+    const url = location.origin + location.pathname;
+    const text = `Komm in meine Gruppe „${b.dataset.gname}“ im Sport-TV-Plan: ${url} → Konto → Gruppen → Code ${b.dataset.share}`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Sport-TV-Plan', text });
+      else { await navigator.clipboard.writeText(text); toast('Einladung kopiert'); }
+    } catch {}
+  }));
 }
 
 // ------------------------------------------------------------------ Tabellen & Ergebnisse
@@ -620,6 +697,7 @@ function bindPlan() {
     render();
   }));
   v.querySelectorAll('[data-bell]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleReminder(b.dataset.bell); }));
+  v.querySelectorAll('[data-watching]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleWatching(b.dataset.watching); }));
   v.querySelectorAll('[data-ticker]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openTicker(b.dataset.ticker); }));
   v.querySelectorAll('.lv').forEach((el) => el.addEventListener('click', () => openTicker(el.dataset.id)));
 }
@@ -756,6 +834,8 @@ async function renderAccount() {
       ${u?.local ? '<p><b>Nur auf diesem Gerät</b><br><span class="muted small">Konten sind noch nicht eingerichtet. Deine Auswahl wird nur in diesem Browser gespeichert.</span></p>'
         : `<p>Angemeldet als <b>${esc(u?.user_metadata?.display_name || '')}</b><br><span class="muted">${esc(u?.email || '')}</span></p><button class="btn btn-danger" id="logout">Abmelden</button>`}
     </div>
+    <h2>👨‍👩‍👧 Gruppen</h2>
+    <div class="card">${renderGroupsCard()}</div>
     <h2>🎨 Darstellung</h2>
     <div class="card">
       <div class="field"><span>Farben</span><div class="seg" id="themeSeg">${[['dark', '🌙 Dunkel'], ['light', '☀️ Hell'], ['auto', 'Wie Handy']].map(([k, l]) => `<button data-theme="${k}" class="${(state.settings.theme || 'dark') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -784,6 +864,7 @@ async function renderAccount() {
   $('#logout')?.addEventListener('click', async () => { await store.signOut(); state.tab = 'plan'; render(); });
   v.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => { state.settings.theme = b.dataset.theme; saveSettings(); render(); }));
   v.querySelectorAll('[data-fs]').forEach((b) => b.addEventListener('click', () => { state.settings.fontScale = Number(b.dataset.fs); saveSettings(); render(); }));
+  bindGroups(v);
   $('#digest')?.addEventListener('change', (e) => { state.settings.digest = e.target.checked; saveSettings(); toast(e.target.checked ? 'Morgen-Übersicht an (Benachrichtigungen müssen aktiv sein)' : 'Morgen-Übersicht aus'); });
   $('#goalPush')?.addEventListener('change', (e) => { state.settings.goalPush = e.target.checked; saveSettings(); });
   v.querySelectorAll('[data-unteam]').forEach((b) => b.addEventListener('click', () => { toggleFavTeam(b.dataset.unteam); render(); }));
@@ -890,7 +971,7 @@ async function afterLogin() {
     toast('Einstellungen konnten nicht geladen werden: ' + e.message, 6000);
   }
   applyDisplay();
-  await loadReminders();
+  await Promise.all([loadReminders(), loadGroups()]);
   if (!state.settings.favSports.length && !state.settings.favLeagues.length) state.tab = 'favs';
   render();
   liveTick();

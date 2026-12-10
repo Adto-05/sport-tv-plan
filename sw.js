@@ -1,5 +1,5 @@
 // Service Worker: Offline-Zwischenspeicher und Push-Benachrichtigungen
-const CACHE = 'stp-v11';
+const CACHE = 'stp-v12';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/config.js',
   'shared/catalog.js', 'shared/services.js', 'shared/rights.js', 'shared/broadcast.js', 'shared/sources.js', 'shared/teams.js', 'js/ticker.js', 'js/tables.js',
   'manifest.webmanifest', 'icons/icon-192.png'];

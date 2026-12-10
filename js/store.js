@@ -174,4 +174,65 @@ export const store = {
     const c = await client();
     await c.from('push_subscriptions').delete().eq('endpoint', endpoint);
   },
+
+  // ---------------------------------------------- Gruppen ("wer schaut was")
+  // groupsReady: false, wenn die Tabellen in Supabase noch fehlen (supabase/groups.sql nicht ausgeführt)
+  async listGroups() {
+    if (!cloudEnabled) return { ready: false, groups: [] };
+    const c = await client();
+    const { data, error } = await c.from('group_members').select('group_id, user_id, display_name, groups(id, name, code, created_by)');
+    if (error) {
+      if (/relation|does not exist|schema cache|404/i.test(error.message + error.code)) return { ready: false, groups: [] };
+      throw new Error(germanError(error));
+    }
+    const byId = new Map();
+    for (const r of data || []) {
+      if (!r.groups) continue;
+      const g = byId.get(r.group_id) || { ...r.groups, members: [] };
+      g.members.push({ user_id: r.user_id, name: r.display_name || 'Unbekannt' });
+      byId.set(r.group_id, g);
+    }
+    return { ready: true, groups: [...byId.values()] };
+  },
+
+  displayName() {
+    return this.user?.user_metadata?.display_name || (this.user?.email || '').split('@')[0] || 'Ich';
+  },
+
+  async createGroup(name) {
+    const c = await client();
+    const { data, error } = await c.rpc('create_group', { p_name: name, p_display: this.displayName() });
+    if (error) throw new Error(germanError(error));
+    return data;
+  },
+
+  async joinGroup(code) {
+    const c = await client();
+    const { data, error } = await c.rpc('join_group', { p_code: code, p_display: this.displayName() });
+    if (error) throw new Error(/nicht gefunden/.test(error.message) ? 'Keine Gruppe mit diesem Code gefunden.' : germanError(error));
+    return data;
+  },
+
+  async leaveGroup(groupId) {
+    const c = await client();
+    const { error } = await c.from('group_members').delete().eq('group_id', groupId).eq('user_id', this.user.id);
+    if (error) throw new Error(germanError(error));
+  },
+
+  async listWatching() {
+    if (!cloudEnabled) return [];
+    const c = await client();
+    const { data, error } = await c.from('watching').select('user_id,event_id,title,start_at').gte('start_at', new Date(Date.now() - 6 * 3600000).toISOString());
+    if (error) return [];
+    return data || [];
+  },
+
+  async setWatching(ev, on) {
+    const c = await client();
+    const q = on
+      ? c.from('watching').insert({ user_id: this.user.id, event_id: ev.id, title: ev.title, start_at: ev.start })
+      : c.from('watching').delete().eq('user_id', this.user.id).eq('event_id', ev.id);
+    const { error } = await q;
+    if (error && error.code !== '23505') throw new Error(germanError(error)); // 23505 = schon eingetragen
+  },
 };
