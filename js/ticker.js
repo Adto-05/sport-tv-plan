@@ -1,5 +1,7 @@
 // Liveticker: eigener Ticker aus freien Daten (ESPN, OpenLigaDB), sonst Link zu einem guten externen Ticker.
 import { LEAGUE_BY_ID } from '../shared/catalog.js';
+import { icon } from './icons.js';
+const EXT_ICON = icon('external');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -148,5 +150,5 @@ export function renderTicker(ev, t, ext) {
     ${t?.items?.length ? `<ol class="tk-list">${t.items.map((i) => `<li class="${i.big ? 'big' : ''}"><span class="tk-clock">${esc(i.clock)}</span><span class="tk-icon">${i.icon}</span><span class="tk-text">${esc(i.text)}</span>${i.score ? `<span class="tk-sc">${esc(i.score)}</span>` : ''}</li>`).join('')}</ol>`
       : `<p class="muted">${t ? 'Noch keine Ereignisse.' : 'Für dieses Spiel gibt es keinen freien Live-Datenstrom. Nutze den Ticker unten.'}</p>`}
     ${t?.note ? `<p class="small muted">${esc(t.note)}${t.live ? ' · aktualisiert sich alle 30 Sekunden' : ''}</p>` : ''}
-    <a class="btn" href="${esc(ext.url)}" target="_blank" rel="noopener">↗ ${t ? 'Weiterer Ticker' : 'Liveticker'}: ${esc(ext.label)}</a>`;
+    <a class="btn" href="${esc(ext.url)}" target="_blank" rel="noopener">${EXT_ICON} ${t ? 'Weiterer Ticker' : 'Liveticker'}: ${esc(ext.label)}</a>`;
 }

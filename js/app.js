@@ -7,6 +7,8 @@ import { broadcastsFor, availability } from '../shared/broadcast.js';
 import { sameTeam, isFavTeamIn } from '../shared/teams.js';
 import { loadStandings, loadResults, tableLeague, hasStandings } from './tables.js';
 import { loadTicker, renderTicker, externalTicker, hasOwnTicker } from './ticker.js';
+import { icon } from './icons.js';
+import { deTeam, deTitle } from '../shared/names.js';
 import { fetchLeague, fetchLeagueLive, BROWSER_SOURCES, LIVE_SOURCES, defaultWindow } from '../shared/sources.js';
 
 // ------------------------------------------------------------------ Hilfen
@@ -23,6 +25,11 @@ function toast(msg, ms = 3200) {
   t.classList.add('show');
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// Platzhalter beim Laden (graue Balken statt „Lade …“)
+function skeleton(n = 4) {
+  return `<div class="skel" aria-busy="true" aria-label="Lädt">${Array.from({ length: n }, () => '<div class="skel-card"><div class="skel-line w30"></div><div class="skel-line w80"></div><div class="skel-line w50"></div></div>').join('')}</div>`;
 }
 
 function dayKey(d) {
@@ -91,7 +98,7 @@ function favLeagueIds() {
   const s = state.settings;
   const ids = new Set(s.favLeagues);
   for (const l of LEAGUES) if (s.favSports.includes(l.sport)) ids.add(l.id);
-  return [...ids];
+  return [...ids].filter((id) => LEAGUE_BY_ID[id]);
 }
 
 async function liveRefresh() {
@@ -186,8 +193,8 @@ function renderLiveNow(items) {
       return `<div class="lv" role="button" tabindex="0" data-id="${esc(ev.id)}">
         <div class="lv-league">${SPORT_BY_ID[ev.sport]?.icon || ''} ${esc(league?.name || '')}${ev.clock ? ` · <b>${esc(ev.clock)}</b>` : ''}</div>
         ${ev.home && ev.away && ev.score
-          ? `<div class="lv-row"><span class="lv-team">${esc(ev.home)}</span><span class="lv-score">${esc(ev.score.h)} : ${esc(ev.score.a)}</span><span class="lv-team r">${esc(ev.away)}</span></div>`
-          : `<div class="lv-row"><span class="lv-team">${esc(ev.title)}</span><span class="small muted">Stand nicht verfügbar</span></div>`}
+          ? `<div class="lv-row"><span class="lv-team">${esc(deTeam(ev.home))}</span><span class="lv-score">${esc(ev.score.h)} : ${esc(ev.score.a)}</span><span class="lv-team r">${esc(deTeam(ev.away))}</span></div>`
+          : `<div class="lv-row"><span class="lv-team">${esc(deTitle(ev))}</span><span class="small muted">Stand nicht verfügbar</span></div>`}
         ${shown.length ? `<div class="bcs">${shown.map(bcChip).join('')}</div>` : ''}
       </div>`;
     }).join('')}</section>`;
@@ -219,7 +226,10 @@ async function refreshAll() {
 
 function updateStamp() {
   const t = state.data.liveAt || state.data.generatedAt;
-  $('#updated').textContent = t ? 'Stand ' + fullFmt.format(new Date(t)) : '';
+  if (!t) { $('#updated').textContent = ''; return; }
+  const d = new Date(t);
+  const today = dayKey(d) === dayKey(new Date());
+  $('#updated').textContent = 'Stand ' + (today ? 'heute ' : new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric' }).format(d) + ' ') + timeFmt.format(d);
 }
 
 async function loadReminders() {
@@ -281,8 +291,18 @@ function renderAuth() {
   const reset = state.authMode === 'reset';
   $('#view').innerHTML = `
     <div class="auth">
-      <h1>${reset ? 'Passwort vergessen' : login ? 'Anmelden' : 'Konto erstellen'}</h1>
-      <p class="muted">Deine Favoriten, Abos und Erinnerungen werden in deinem Konto gespeichert, auf allen Geräten.</p>
+      ${reset ? '' : `<section class="hero">
+        <img src="icons/icon-192.png" alt="" width="64" height="64" class="hero-logo">
+        <h1 class="hero-title">Wann läuft dein Sport, und wo?</h1>
+        <p class="muted">Alle Spiele deiner Lieblingsligen mit Uhrzeit und Sender, passend zu deinen Abos.</p>
+        <ul class="hero-list">
+          <li>${icon('calendar')}<span><b>Ein Zeitplan für alles</b><br><span class="muted small">Fußball, Wintersport, NFL, NBA, Darts und mehr</span></span></li>
+          <li>${icon('tv')}<span><b>Sofort sehen, wo es läuft</b><br><span class="muted small">Grün heißt: Du kannst es mit deinen Abos schauen</span></span></li>
+          <li>${icon('bell')}<span><b>Erinnerung aufs Handy</b><br><span class="muted small">Vor dem Anpfiff und bei Toren deiner Teams</span></span></li>
+        </ul>
+      </section>`}
+      <h2>${reset ? 'Passwort vergessen' : login ? 'Anmelden' : 'Kostenloses Konto erstellen'}</h2>
+      ${reset ? '' : '<p class="muted small">Deine Favoriten, Abos und Erinnerungen werden in deinem Konto gespeichert, auf allen Geräten.</p>'}
       <form id="authForm" class="card">
         ${!login && !reset ? '<label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required></label>' : ''}
         <label class="field"><span>E-Mail</span><input class="input" type="email" name="email" autocomplete="email" required></label>
@@ -291,7 +311,7 @@ function renderAuth() {
         <p id="authMsg" class="small" role="alert"></p>
       </form>
       <p class="small">
-        ${login ? '<a href="#" data-mode="register">Neu hier? Konto erstellen</a> · <a href="#" data-mode="reset">Passwort vergessen?</a>' : '<a href="#" data-mode="login">Schon ein Konto? Anmelden</a>'}
+        ${login ? '<button class="btn" style="width:100%" data-mode="register">Neu hier? Kostenloses Konto erstellen</button></p><p class="small" style="text-align:center"><a href="#" data-mode="reset">Passwort vergessen?</a>' : '<a href="#" data-mode="login">Schon ein Konto? Anmelden</a>'}
       </p>
     </div>`;
   $('#view').querySelectorAll('[data-mode]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.authMode = a.dataset.mode; render(); }));
@@ -362,7 +382,7 @@ function renderGapNotice() {
   }
   if (!none.length && !failed.length && !thin.length) return '';
   const li = (l, extra) => `<li>${esc(l.name)}${extra ? ' – ' + extra : ''}</li>`;
-  return `<details class="notice warn"><summary>Hinweis: Bei ${none.length + failed.length + thin.length} deiner Favoriten fehlen Termine oder sind lückenhaft</summary>
+  return `<details class="notice warn slim"><summary>${icon('alert')} Bei ${none.length + failed.length + thin.length} Favoriten sind die Termine lückenhaft</summary>
     <ul class="small">
       ${none.map((l) => li(l, `keine kostenlose Datenquelle, <a href="${esc(l.source.link)}" target="_blank" rel="noopener">offizieller Kalender</a>`)).join('')}
       ${failed.map((l) => li(l, 'Datenquelle hat beim letzten Laden nicht geantwortet')).join('')}
@@ -378,26 +398,26 @@ function renderPlan() {
   let html = `
     <div class="filters">
       <div class="seg" role="tablist">
-        <button data-scope="favs" class="${s.scope === 'favs' ? 'on' : ''}">⭐ Favoriten</button>
+        <button data-scope="favs" class="${s.scope === 'favs' ? 'on' : ''}">Favoriten</button>
         <button data-scope="all" class="${s.scope === 'all' ? 'on' : ''}">Alle</button>
       </div>
-      <label class="toggle"><input type="checkbox" id="onlyAv" ${s.onlyAvailable ? 'checked' : ''}> Nur mit meinen Sendern</label>
-      <label class="toggle"><input type="checkbox" id="onlyFree" ${s.onlyFree ? 'checked' : ''}> Nur Free-TV</label>
-      <input class="input search" id="search" type="search" placeholder="Suchen (Team, Liga …)" value="${esc(state.search)}">
+      <label class="search-wrap">${icon('search')}<input class="input search" id="search" type="search" placeholder="Suchen" aria-label="Suchen" value="${esc(state.search)}"></label>
     </div>
     <div class="chips">
+      <button class="chip chip-toggle ${s.onlyAvailable ? 'on' : ''}" id="onlyAv" aria-pressed="${!!s.onlyAvailable}">${s.onlyAvailable ? icon('check') : ''}Meine Sender</button>
+      <button class="chip chip-toggle ${s.onlyFree ? 'on' : ''}" id="onlyFree" aria-pressed="${!!s.onlyFree}">${s.onlyFree ? icon('check') : ''}Free-TV</button>
+      <span class="chip-sep"></span>
       <button class="chip ${!state.sportFilter ? 'on' : ''}" data-sport="">Alle Sportarten</button>
       ${SPORTS.filter((sp) => sportsInView.includes(sp.id)).map((sp) => `<button class="chip ${state.sportFilter === sp.id ? 'on' : ''}" data-sport="${sp.id}">${sp.icon} ${esc(sp.name)}</button>`).join('')}
     </div>
     <div class="legend">
-      <span><span class="dot" style="background:var(--accent)"></span>mit deinen Sendern</span>
-      <span><span class="dot" style="background:var(--warn)"></span>vielleicht (Sender zeigt nur einen Teil)</span>
-      <span><span class="dot" style="background:var(--bad)"></span>nicht in deinen Abos</span>
-      <span><span class="dot" style="background:var(--chip-off)"></span>Sender unbekannt</span>
+      <span><span class="dot" style="background:var(--accent)"></span>Bei dir zu sehen</span>
+      <span><span class="dot" style="background:var(--warn)"></span>Vielleicht</span>
+      <span><span class="dot" style="background:var(--bad)"></span>Nicht in deinen Abos</span>
     </div>`;
 
   if (s.scope === 'favs' && noFavs) {
-    html += `<div class="empty"><p>Du hast noch keine Favoriten.</p><button class="btn btn-primary" data-goto="favs">⭐ Favoriten auswählen</button></div>`;
+    html += `<div class="empty"><p>Du hast noch keine Favoriten.</p><button class="btn btn-primary" data-goto="favs">Favoriten auswählen</button></div>`;
     $('#view').innerHTML = html;
     bindPlan();
     return;
@@ -405,7 +425,7 @@ function renderPlan() {
   html += renderLiveNow(items);
   html += renderGapNotice();
   if (!items.length) {
-    html += `<div class="empty">Keine Termine gefunden.${s.onlyAvailable ? '<br>Tipp: „Nur mit meinen Sendern“ ausschalten.' : ''}${s.onlyFree ? '<br>Tipp: „Nur Free-TV“ ausschalten.' : ''}</div>`;
+    html += `<div class="empty"><p><b>Keine Termine gefunden</b></p>${s.onlyAvailable ? '<p>Tipp: Filter „Meine Sender“ ausschalten.</p>' : ''}${s.onlyFree ? '<p>Tipp: Filter „Free-TV“ ausschalten.</p>' : ''}${state.search ? '<p>Tipp: Suchbegriff ändern.</p>' : ''}</div>`;
   }
   let lastDay = '';
   const now = Date.now();
@@ -425,16 +445,16 @@ function renderPlan() {
         <div class="ev-time">${ev.timeUnknown ? '<span class="small muted">Zeit<br>offen</span>' : timeFmt.format(d)}${live ? '<br><span class="live">LIVE</span>' : ''}</div>
         <div>
           <div class="ev-league">${sport?.icon || ''} ${esc(league?.name || ev.league)}</div>
-          <div class="ev-title">${ev.score && ev.home && ev.away ? `${esc(ev.home)} ${scoreLine(ev)} ${esc(ev.away)}` : esc(ev.title)}${live && ev.clock ? ` <span class="clock">${esc(ev.clock)}</span>` : ''}</div>
+          <div class="ev-title">${ev.score && ev.home && ev.away ? `${esc(deTeam(ev.home))} ${scoreLine(ev)} ${esc(deTeam(ev.away))}` : esc(deTitle(ev))}${live && ev.clock ? ` <span class="clock">${esc(ev.clock)}</span>` : ''}</div>
           ${ev.subtitle || ev.venue ? `<div class="ev-sub">${esc([ev.subtitle, ev.venue].filter(Boolean).join(' · '))}</div>` : ''}
-          ${(() => { const w = watchersOf(ev); const n = [...(w.me ? ['du'] : []), ...w.others]; return n.length ? `<div class="watchers">👀 ${esc(n.join(', '))} ${n.length === 1 && w.me ? 'schaust' : 'schaut'}</div>` : ''; })()}
+          ${(() => { const w = watchersOf(ev); const n = [...(w.me ? ['du'] : []), ...w.others]; return n.length ? `<div class="watchers">${icon('eye')} ${esc(n.join(', '))} ${n.length === 1 && w.me ? 'schaust' : 'schaut'}</div>` : ''; })()}
           <div class="bcs">${shown.length ? shown.map(bcChip).join('') : `<span class="bc-none">${bcs.length ? 'Sender nur in anderen Ländern bekannt' : 'Keine Senderinfo gefunden'}</span>`}</div>
         </div>
-        <button class="bell ${rem ? 'on' : ''}" data-bell="${esc(ev.id)}" title="${rem ? 'Erinnerung entfernen' : 'Erinnern'}" aria-label="Erinnerung" ${past ? 'disabled' : ''}>${rem ? '🔔' : '🔕'}</button>
+        <button class="bell ${rem ? 'on' : ''}" data-bell="${esc(ev.id)}" title="${rem ? 'Erinnerung entfernen' : 'Erinnern'}" aria-label="${rem ? 'Erinnerung entfernen' : 'Erinnern'}" aria-pressed="${rem}" ${past ? 'disabled' : ''}>${icon(rem ? 'bell' : 'bellPlus')}</button>
         ${open ? renderDetails(ev, bcs) : ''}
       </article>`;
   }
-  html += `<button class="jump off" id="jumpNow" aria-label="Zum aktuellen Spiel springen" title="Zum aktuellen Spiel"><span class="jump-arrow">↓</span><span class="jump-txt">Jetzt</span></button>`;
+  html += `<button class="jump off" id="jumpNow" aria-label="Zum aktuellen Spiel springen" title="Zum aktuellen Spiel"><span class="jump-arrow">${icon('arrowDown')}</span><span class="jump-txt">Jetzt</span></button>`;
   if (items.length > state.limit) html += `<button class="btn more" id="more">Weitere ${Math.min(250, items.length - state.limit)} Termine anzeigen</button>`;
   $('#view').innerHTML = html;
   bindPlan();
@@ -458,9 +478,9 @@ function renderActions(ev, bcs) {
   const w = watchOptions(bcs);
   const past = ev.status === 'post';
   return `<div class="actions">
-    ${!past ? w.map((o) => `<a class="btn btn-watch" href="${esc(o.url)}" target="_blank" rel="noopener">▶ Ansehen bei ${esc(o.name)}${o.partial ? ' (evtl.)' : ''}</a>`).join('') : ''}
-    ${state.groups.ready && state.groups.groups.length && !past ? `<button class="btn ${watchersOf(ev).me ? 'btn-watching on' : ''}" data-watching="${esc(ev.id)}">👀 ${watchersOf(ev).me ? 'Ich schaue das ✓' : 'Ich schaue das'}</button>` : ''}
-    <button class="btn btn-ticker" data-ticker="${esc(ev.id)}">📋 ${hasOwnTicker(ev) ? 'Liveticker' : 'Liveticker / Ergebnisse'}</button>
+    ${!past ? w.map((o) => `<a class="btn btn-watch ${o.partial ? 'maybe' : ''}" href="${esc(o.url)}" target="_blank" rel="noopener" ${o.partial ? 'title="Der Sender zeigt nur einen Teil dieser Termine"' : ''}>${icon('play')} Ansehen bei ${esc(o.name)}${o.partial ? '<span class="maybe-tag">vielleicht</span>' : ''}</a>`).join('') : ''}
+    ${state.groups.ready && state.groups.groups.length && !past ? `<button class="btn ${watchersOf(ev).me ? 'btn-watching on' : ''}" data-watching="${esc(ev.id)}">${icon(watchersOf(ev).me ? 'check' : 'eye')} Ich schaue das</button>` : ''}
+    <button class="btn btn-ticker" data-ticker="${esc(ev.id)}">${icon('list')} ${hasOwnTicker(ev) ? 'Liveticker' : 'Liveticker / Ergebnisse'}</button>
   </div>
   ${!past && !w.length && bcs.length ? '<div class="small muted">Keiner deiner Dienste zeigt dieses Spiel (laut unseren Daten).</div>' : ''}`;
 }
@@ -508,16 +528,16 @@ async function toggleWatching(id) {
     await store.setWatching(ev, on);
     if (on) state.watching.push({ user_id: store.user.id, event_id: ev.id, title: ev.title, start_at: ev.start });
     else state.watching = state.watching.filter((w) => !(w.user_id === store.user.id && w.event_id === ev.id));
-    toast(on ? '👀 Deine Gruppe sieht jetzt, dass du das schaust' : 'Ausgetragen');
+    toast(on ? 'Deine Gruppe sieht jetzt, dass du das schaust' : 'Ausgetragen');
   } catch (e) { toast(e.message, 5000); }
   render();
 }
 
 function renderGroupsCard() {
   if (!cloudEnabled) return '<p class="muted">Gruppen gibt es nur mit Konto.</p>';
-  if (!state.groups.ready) return '<p class="muted">Gruppen sind noch nicht eingerichtet. Der App-Betreiber muss dafür einmal <b>supabase/groups.sql</b> in Supabase ausführen.</p>';
+  if (!state.groups.ready) return '<p class="muted">Gruppen sind gerade nicht verfügbar. Bitte später noch einmal versuchen.</p>';
   const gs = state.groups.groups;
-  return `<p class="small muted">In einer Gruppe seht ihr gegenseitig, wer welches Spiel schaut (👀 im Spiel antippen).</p>
+  return `<p class="small muted">In einer Gruppe seht ihr gegenseitig, wer welches Spiel schaut (im Spiel auf „Ich schaue das“ tippen).</p>
     ${gs.map((g) => `<div class="group"><div class="row"><span class="grow"><b>${esc(g.name)}</b><br><span class="small muted">${g.members.map((m) => esc(m.name)).join(', ')}</span></span>
       <button class="btn" data-share="${esc(g.code)}" data-gname="${esc(g.name)}">Einladen · Code ${esc(g.code)}</button>
       <button class="btn btn-ghost" data-leave="${esc(g.id)}">Austreten</button></div></div>`).join('')}
@@ -558,21 +578,21 @@ function toggleFavTeam(name) {
   const list = state.settings.favTeams || [];
   state.settings.favTeams = isFavTeam(name) ? list.filter((t) => !sameTeam(t, name)) : [...list, name];
   saveSettings();
-  toast(isFavTeam(name) ? `⭐ ${name} ist jetzt Lieblingsteam` : `${name} entfernt`);
+  toast(isFavTeam(name) ? `${deTeam(name)} ist jetzt Lieblingsteam` : `${deTeam(name)} entfernt`);
 }
 
 async function renderTables() {
   const ids = favLeagueIds().filter(tableLeague);
   const v = $('#view');
   if (!ids.length) {
-    v.innerHTML = `<h1>Tabellen</h1><div class="empty"><p>Wähle zuerst Ligen mit Mannschaften (z. B. Bundesliga, NBA, DEL) als Favoriten.</p><button class="btn btn-primary" data-goto="favs">⭐ Favoriten auswählen</button></div>`;
+    v.innerHTML = `<h1>Tabellen</h1><div class="empty"><p>Wähle zuerst Ligen mit Mannschaften (z. B. Bundesliga, NBA, DEL) als Favoriten.</p><button class="btn btn-primary" data-goto="favs">Favoriten auswählen</button></div>`;
     v.querySelector('[data-goto]').addEventListener('click', () => { state.tab = 'favs'; render(); });
     return;
   }
   if (!ids.includes(tbl.league)) tbl.league = ids[0];
   const id = tbl.league;
   const chips = ids.map((x) => `<button class="chip ${x === id ? 'on' : ''}" data-tl="${x}">${SPORT_BY_ID[LEAGUE_BY_ID[x].sport]?.icon || ''} ${esc(LEAGUE_BY_ID[x].name)}</button>`).join('');
-  v.innerHTML = `<h1>Tabellen & Ergebnisse</h1><div class="chips">${chips}</div><div id="tblBody"><div class="empty">Lade …</div></div>`;
+  v.innerHTML = `<h1>Tabellen & Ergebnisse</h1><div class="chips">${chips}</div><div id="tblBody">${skeleton(6)}</div>`;
   v.querySelectorAll('[data-tl]').forEach((b) => b.addEventListener('click', () => { tbl.league = b.dataset.tl; render(); }));
   let c = tbl.cache.get(id);
   if (!c || Date.now() - c.at > 5 * 60000) {
@@ -583,24 +603,34 @@ async function renderTables() {
   if (state.tab !== 'tables' || tbl.league !== id) return;
   const sport = LEAGUE_BY_ID[id].sport;
   const soccerLike = sport === 'fussball' || sport === 'handball' || LEAGUE_BY_ID[id].source.type === 'openliga';
-  const star = (team) => `<button class="tstar ${isFavTeam(team) ? 'on' : ''}" data-team="${esc(team)}" aria-label="Lieblingsteam">${isFavTeam(team) ? '★' : '☆'}</button>`;
+  const star = (team) => `<button class="tstar ${isFavTeam(team) ? 'on' : ''}" data-team="${esc(team)}" aria-label="Lieblingsteam" aria-pressed="${isFavTeam(team)}">${icon('star', isFavTeam(team) ? 'fill' : '')}</button>`;
+  const failBox = (what) => `<div class="card failbox"><span>${icon('alert')} ${what} konnte gerade nicht geladen werden.</span><button class="btn" data-retry>Erneut versuchen</button></div>`;
   let html = '';
-  html += '<h2>Letzte Ergebnisse (7 Tage)</h2>';
-  if (!c.results) html += '<p class="muted">Ergebnisse gerade nicht erreichbar.</p>';
+  html += '<h2>Letzte Ergebnisse</h2>';
+  if (!c.results) html += failBox('Die Ergebnisse');
   else if (!c.results.length) html += '<p class="muted">Keine Spiele in den letzten 7 Tagen.</p>';
-  else html += `<div class="card results">${c.results.slice(0, 40).map((r) => `<div class="res ${isFavTeam(r.home) || isFavTeam(r.away) ? 'fav' : ''}"><span class="small muted">${dayFmt.format(new Date(r.start))}</span><span class="rh">${esc(r.home)}</span><b class="rs">${esc(r.sh)}:${esc(r.sa)}</b><span class="ra">${esc(r.away)}</span>${r.note ? `<span class="small muted">${esc(r.note)}</span>` : ''}</div>`).join('')}</div>`;
+  else {
+    let lastDay = '';
+    html += `<div class="card results">${c.results.slice(0, 40).map((r) => {
+      const dl = dayFmt.format(new Date(r.start));
+      const head = dl !== lastDay ? `<div class="res-day">${esc(dl)}</div>` : '';
+      lastDay = dl;
+      return `${head}<div class="res ${isFavTeam(r.home) || isFavTeam(r.away) ? 'fav' : ''}"><span class="rh">${esc(deTeam(r.home))}</span><b class="rs">${esc(r.sh)}:${esc(r.sa)}</b><span class="ra">${esc(deTeam(r.away))}</span>${r.note ? `<span class="small muted res-note">${esc(r.note)}</span>` : ''}</div>`;
+    }).join('')}</div>`;
+  }
   if (hasStandings(id)) {
     html += '<h2>Tabelle</h2>';
-    if (!c.standings) html += '<p class="muted">Tabelle gerade nicht erreichbar.</p>';
+    if (!c.standings) html += failBox('Die Tabelle');
     else if (!c.standings.length) html += '<p class="muted">Für diesen Wettbewerb gibt es (noch) keine Tabelle.</p>';
     for (const g of c.standings || []) {
-      html += `${g.name && c.standings.length > 1 ? `<h3>${esc(g.name)}</h3>` : ''}<div class="card tblwrap"><table class="table stand"><tr><th>#</th><th class="tl">Team</th><th>Sp</th>${soccerLike ? '<th>S</th><th>U</th><th>N</th><th>Diff</th><th>Pkt</th>' : '<th>S</th><th>N</th><th>%</th><th>GB</th>'}</tr>
-        ${g.rows.map((r) => `<tr class="${isFavTeam(r.team) ? 'fav' : ''}" ${r.color ? `style="--zone:${esc(r.color)}"` : ''} title="${esc(r.note || '')}"><td class="rk">${r.rank}</td><td class="tl">${star(r.team)} ${esc(r.team)}</td><td>${r.gp}</td>${soccerLike ? `<td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${esc(r.diff)}</td><td><b>${r.pts ?? ''}</b></td>` : `<td>${r.w}</td><td>${r.l}</td><td>${esc(r.pct ?? '')}</td><td>${esc(r.gb ?? '')}</td>`}</tr>`).join('')}
+      html += `${g.name && c.standings.length > 1 ? `<h3>${esc(g.name)}</h3>` : ''}<div class="card tblwrap"><table class="table stand"><tr><th>#</th><th class="tl">Team</th><th>Sp</th>${soccerLike ? '<th class="xs-hide">S</th><th class="xs-hide">U</th><th class="xs-hide">N</th><th>Diff</th><th>Pkt</th>' : '<th>S</th><th>N</th><th>%</th><th>GB</th>'}</tr>
+        ${g.rows.map((r) => `<tr class="${isFavTeam(r.team) ? 'fav' : ''}" ${r.color ? `style="--zone:${esc(r.color)}"` : ''} title="${esc(r.note || '')}"><td class="rk">${r.rank}</td><td class="tl"><span class="tteam">${star(r.team)}<span>${esc(deTeam(r.team))}</span></span></td><td>${r.gp}</td>${soccerLike ? `<td class="xs-hide">${r.w}</td><td class="xs-hide">${r.d}</td><td class="xs-hide">${r.l}</td><td>${esc(r.diff)}</td><td><b>${r.pts ?? ''}</b></td>` : `<td>${r.w}</td><td>${r.l}</td><td>${esc(r.pct ?? '')}</td><td>${esc(r.gb ?? '')}</td>`}</tr>`).join('')}
       </table></div>`;
     }
-    html += '<p class="small muted">☆ antippen, um ein Lieblingsteam zu markieren (für Tor- und Endstand-Benachrichtigungen). Daten: ESPN bzw. OpenLigaDB.</p>';
+    html += '<p class="small muted">Stern antippen, um ein Lieblingsteam zu markieren. Dann bekommst du Tore und Endstand aufs Handy. Daten: ESPN bzw. OpenLigaDB.</p>';
   }
   $('#tblBody').innerHTML = html;
+  $('#tblBody').querySelectorAll('[data-retry]').forEach((b) => b.addEventListener('click', () => { tbl.cache.delete(id); render(); }));
   $('#tblBody').querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', () => { toggleFavTeam(b.dataset.team); render(); }));
 }
 
@@ -615,14 +645,14 @@ async function openTicker(id) {
     sheet = document.createElement('div');
     sheet.id = 'sheet';
     sheet.className = 'sheet-wrap';
-    sheet.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Liveticker"><div class="sheet-bar"><b>Liveticker</b><button class="sheet-x" aria-label="Schließen">✕</button></div><div class="sheet-body"></div></div>';
+    sheet.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Liveticker"><div class="sheet-bar"><b>Liveticker</b><button class="sheet-x" aria-label="Schließen">${icon('x')}</button></div><div class="sheet-body"></div></div>`;
     document.body.appendChild(sheet);
     sheet.addEventListener('click', (e) => { if (e.target === sheet || e.target.closest('.sheet-x')) closeTicker(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTicker(); });
   }
   sheet.classList.add('open');
   document.body.classList.add('noscroll');
-  sheet.querySelector('.sheet-body').innerHTML = '<p class="muted">Lade Ticker …</p>';
+  sheet.querySelector('.sheet-body').innerHTML = skeleton(4);
   await refreshTicker();
 }
 
@@ -661,7 +691,7 @@ function updateJump() {
   const r = t.getBoundingClientRect();
   const visible = r.top >= 60 && r.top < window.innerHeight * 0.6;
   b.classList.toggle('off', visible);
-  b.querySelector('.jump-arrow').textContent = r.top < 60 ? '↑' : '↓';
+  b.querySelector('.jump-arrow').innerHTML = icon(r.top < 60 ? 'arrowUp' : 'arrowDown');
   b.querySelector('.jump-txt').textContent = t.classList.contains('is-live') ? 'Live' : 'Jetzt';
 }
 window.addEventListener('scroll', () => requestAnimationFrame(updateJump), { passive: true });
@@ -672,8 +702,8 @@ function bindPlan() {
   v.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => { state.settings.scope = b.dataset.scope; state.sportFilter = null; state.limit = 250; saveSettings(); render(); }));
   v.querySelectorAll('[data-sport]').forEach((b) => b.addEventListener('click', () => { state.sportFilter = b.dataset.sport || null; state.limit = 250; render(); }));
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.goto; render(); }));
-  $('#onlyAv')?.addEventListener('change', (e) => { state.settings.onlyAvailable = e.target.checked; saveSettings(); render(); });
-  $('#onlyFree')?.addEventListener('change', (e) => { state.settings.onlyFree = e.target.checked; saveSettings(); render(); });
+  $('#onlyAv')?.addEventListener('click', () => { state.settings.onlyAvailable = !state.settings.onlyAvailable; saveSettings(); render(); });
+  $('#onlyFree')?.addEventListener('click', () => { state.settings.onlyFree = !state.settings.onlyFree; saveSettings(); render(); });
   const search = $('#search');
   search?.addEventListener('input', (e) => {
     state.search = e.target.value;
@@ -707,7 +737,7 @@ function renderFavs() {
   const all = SPORTS.every((sp) => s.favSports.includes(sp.id));
   let html = `<h1>Favoriten</h1>
     <p class="muted">Wähle ganze Sportarten oder einzelne Ligen. Im Zeitplan siehst du dann genau diese Termine.</p>
-    <div class="card row" style="border:1px solid var(--line)">
+    <div class="card row all-sports">
       <div class="grow"><b>Alle Sportarten</b><div class="small muted">Alles anzeigen, was die Datenquellen hergeben</div></div>
       <label class="switch"><input type="checkbox" id="allSports" ${all ? 'checked' : ''}><span></span></label>
     </div>`;
@@ -718,11 +748,11 @@ function renderFavs() {
     const open = state.openSports.has(sp.id);
     html += `<div class="sport">
       <div class="sport-head" data-open="${sp.id}">
-        <span style="font-size:20px">${sp.icon}</span>
+        <span class="sp-icon">${sp.icon}</span>
         <span class="name">${esc(sp.name)}</span>
-        <span class="count">${whole ? 'ganze Sportart' : picked ? picked + ' Ligen' : ''}</span>
+        <span class="count">${whole ? 'ganze Sportart' : picked ? (picked === 1 ? '1 Liga' : picked + ' Ligen') : ''}</span>
         <label class="switch" title="Ganze Sportart"><input type="checkbox" data-wsport="${sp.id}" ${whole ? 'checked' : ''}><span></span></label>
-        <span class="muted">${open ? '▴' : '▾'}</span>
+        <span class="muted chev">${icon(open ? 'chevronUp' : 'chevronDown')}</span>
       </div>
       ${open ? `<div class="sport-body">${leagues.map((l) => {
         const t = l.source.type;
@@ -813,14 +843,14 @@ async function renderAccount() {
   let pushHtml = '';
   if (ps === 'ios-install') pushHtml = `<p>Auf dem iPhone funktionieren Benachrichtigungen nur, wenn die App auf dem Home-Bildschirm liegt: In Safari unten auf <b>Teilen</b> tippen, dann <b>„Zum Home-Bildschirm“</b>. Danach die App von dort öffnen.</p>`;
   else if (ps === 'unsupported') pushHtml = `<p>Dieser Browser unterstützt leider keine Push-Benachrichtigungen.</p>`;
-  else if (ps === 'not-configured') pushHtml = `<p>Push ist noch nicht eingerichtet (siehe Anleitung im README). Erinnerungen funktionieren solange nur, wenn die App geöffnet ist.</p>`;
+  else if (ps === 'not-configured') pushHtml = `<p>Benachrichtigungen aufs Handy sind gerade nicht verfügbar. Erinnerungen kommen nur, solange die App geöffnet ist.</p>`;
   else if (ps === 'denied') pushHtml = `<p>Du hast Benachrichtigungen für diese Seite blockiert. Bitte in den Browser-/Handy-Einstellungen wieder erlauben.</p>`;
   else {
     let subscribed = false;
     try { subscribed = !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); } catch {}
     pushHtml = subscribed
-      ? `<p>✅ Benachrichtigungen sind auf diesem Gerät aktiv.</p><button class="btn" id="pushTest">Test-Benachrichtigung</button> <button class="btn btn-ghost" id="pushOff">Auf diesem Gerät ausschalten</button>`
-      : `<p>Aktiviere Benachrichtigungen, damit du vor Spielen, bei denen du die 🔔 gedrückt hast, eine Nachricht bekommst.</p><button class="btn btn-primary" id="pushOn">Benachrichtigungen aktivieren</button>`;
+      ? `<p class="ok-line">${icon('check')} Benachrichtigungen sind auf diesem Gerät aktiv.</p><button class="btn" id="pushTest">Test-Benachrichtigung</button> <button class="btn btn-ghost" id="pushOff">Auf diesem Gerät ausschalten</button>`
+      : `<p>Aktiviere Benachrichtigungen, damit du vor Spielen, bei denen du die Glocke angetippt hast, eine Nachricht bekommst.</p><button class="btn btn-primary" id="pushOn">Benachrichtigungen aktivieren</button>`;
   }
   const upcoming = [...state.reminders.values()].filter((r) => Date.parse(r.start_at) > Date.now() - 3600000).sort((a, b) => a.start_at.localeCompare(b.start_at));
   const statusRows = LEAGUES.map((l) => {
@@ -834,25 +864,25 @@ async function renderAccount() {
       ${u?.local ? '<p><b>Nur auf diesem Gerät</b><br><span class="muted small">Konten sind noch nicht eingerichtet. Deine Auswahl wird nur in diesem Browser gespeichert.</span></p>'
         : `<p>Angemeldet als <b>${esc(u?.user_metadata?.display_name || '')}</b><br><span class="muted">${esc(u?.email || '')}</span></p><button class="btn btn-danger" id="logout">Abmelden</button>`}
     </div>
-    <h2>👨‍👩‍👧 Gruppen</h2>
+    <h2>Gruppen</h2>
     <div class="card">${renderGroupsCard()}</div>
-    <h2>🎨 Darstellung</h2>
+    <h2>Darstellung</h2>
     <div class="card">
-      <div class="field"><span>Farben</span><div class="seg" id="themeSeg">${[['dark', '🌙 Dunkel'], ['light', '☀️ Hell'], ['auto', 'Wie Handy']].map(([k, l]) => `<button data-theme="${k}" class="${(state.settings.theme || 'dark') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="field"><span>Farben</span><div class="seg" id="themeSeg">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Wie Handy']].map(([k, l]) => `<button data-theme="${k}" class="${(state.settings.theme || 'dark') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="field"><span>Schriftgröße</span><div class="seg" id="fsSeg">${[[1, 'Normal'], [1.15, 'Groß'], [1.3, 'Sehr groß']].map(([k, l]) => `<button data-fs="${k}" class="${(state.settings.fontScale || 1) === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     </div>
-    <h2>🔔 Benachrichtigungen</h2>
+    <h2>Benachrichtigungen</h2>
     <div class="card">${pushHtml}
       <label class="field" style="max-width:260px"><span>Wie lange vorher erinnern?</span>
         <select class="input" id="lead">${[5, 10, 15, 30, 60, 120].map((m) => `<option value="${m}" ${state.settings.leadMinutes === m ? 'selected' : ''}>${m < 60 ? m + ' Minuten' : m / 60 + ' Stunde' + (m > 60 ? 'n' : '')}</option>`).join('')}</select></label>
-      <p class="small muted">Die Nachricht kommt ungefähr zu diesem Zeitpunkt. Sie kann um einige Minuten schwanken, weil der kostenlose Zeitgeber von GitHub nicht ganz pünktlich ist.</p>
-      <label class="toggle"><input type="checkbox" id="digest" ${state.settings.digest ? 'checked' : ''}> ☀️ Morgens eine Übersicht: was heute bei deinen Favoriten läuft und wo (ca. 7:30 Uhr)</label>
-      <label class="toggle"><input type="checkbox" id="goalPush" ${state.settings.goalPush !== false ? 'checked' : ''}> ⚽ Tore und Endstand deiner Lieblingsteams</label>
-      <div class="small">Lieblingsteams: ${(state.settings.favTeams || []).length ? state.settings.favTeams.map((t) => `<span class="chip on">${esc(t)} <button class="chip-x" data-unteam="${esc(t)}" aria-label="entfernen">✕</button></span>`).join(' ') : '<span class="muted">noch keine. Im Tab „Tabellen“ beim Team auf ☆ tippen.</span>'}</div>
-      <p class="small muted">Tor-Nachrichten kommen mit etwa 10–20 Minuten Verzögerung, weil der kostenlose Zeitgeber nur alle 10 Minuten nachsieht. Für Fußball, US-Sport, DEL und Darts.</p>
+      <p class="small muted">Die Nachricht kommt ungefähr zu diesem Zeitpunkt, manchmal ein paar Minuten später.</p>
+      <label class="toggle"><input type="checkbox" id="digest" ${state.settings.digest ? 'checked' : ''}> Morgens eine Übersicht: was heute bei deinen Favoriten läuft und wo (ca. 7:30 Uhr)</label>
+      <label class="toggle"><input type="checkbox" id="goalPush" ${state.settings.goalPush !== false ? 'checked' : ''}> Tore und Endstand deiner Lieblingsteams</label>
+      <div class="small">Lieblingsteams: ${(state.settings.favTeams || []).length ? state.settings.favTeams.map((t) => `<span class="chip on">${esc(deTeam(t))} <button class="chip-x" data-unteam="${esc(t)}" aria-label="entfernen">${icon('x')}</button></span>`).join(' ') : '<span class="muted">noch keine. Im Tab „Tabellen“ beim Team auf den Stern tippen.</span>'}</div>
+      <p class="small muted">Tor-Nachrichten kommen mit etwa 10 bis 20 Minuten Verzögerung. Für Fußball, US-Sport, DEL und Darts.</p>
     </div>
     <h2>Meine Erinnerungen (${upcoming.length})</h2>
-    <div class="card">${upcoming.length ? upcoming.map((r) => `<div class="row"><span class="grow"><b>${esc(r.title)}</b><br><span class="small muted">${fullFmt.format(new Date(r.start_at))} Uhr${r.info ? ' · ' + esc(r.info) : ''}${r.sent_at ? ' · gesendet' : ''}</span></span><button class="btn btn-ghost" data-unrem="${esc(r.event_id)}">Entfernen</button></div>`).join('') : '<p class="muted">Noch keine. Tippe im Zeitplan auf 🔕 bei einem Spiel.</p>'}</div>
+    <div class="card">${upcoming.length ? upcoming.map((r) => `<div class="row"><span class="grow"><b>${esc(r.title)}</b><br><span class="small muted">${fullFmt.format(new Date(r.start_at))} Uhr${r.info ? ' · ' + esc(r.info) : ''}${r.sent_at ? ' · gesendet' : ''}</span></span><button class="btn btn-ghost" data-unrem="${esc(r.event_id)}">Entfernen</button></div>`).join('') : '<p class="muted">Noch keine. Tippe im Zeitplan bei einem Spiel auf die Glocke.</p>'}</div>
     <h2>Datenquellen & Stand</h2>
     <div class="card">
       <p class="small">Letzter täglicher Abruf: <b>${state.data.generatedAt ? fullFmt.format(new Date(state.data.generatedAt)) + ' Uhr' : 'noch keiner'}</b>${state.data.liveAt ? ` · zuletzt live aktualisiert: ${fullFmt.format(new Date(state.data.liveAt))} Uhr` : ''}</p>
@@ -877,7 +907,7 @@ async function renderAccount() {
   });
   $('#pushTest')?.addEventListener('click', async () => {
     const reg = await navigator.serviceWorker.ready;
-    reg.showNotification('Sport-TV-Plan', { body: 'So sieht eine Erinnerung aus. 👍', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+    reg.showNotification('Sport-TV-Plan', { body: 'So sieht eine Erinnerung aus.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
   });
   v.querySelectorAll('[data-unrem]').forEach((b) => b.addEventListener('click', async () => {
     await store.removeReminder(b.dataset.unrem);
@@ -904,7 +934,7 @@ async function enablePush() {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(CONFIG.vapidPublicKey) });
     await store.savePushSubscription(sub);
-    toast('Benachrichtigungen sind aktiv ✅');
+    toast('Benachrichtigungen sind aktiv');
     return true;
   } catch (e) {
     toast('Aktivieren fehlgeschlagen: ' + e.message, 6000);
@@ -936,7 +966,7 @@ async function toggleReminder(id) {
         try { subscribed = !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription()); } catch {}
         if (!subscribed) subscribed = await enablePush();
       }
-      toast(subscribed ? `🔔 Erinnerung ${state.settings.leadMinutes} Min. vorher` : '🔔 Gemerkt. Für Handy-Nachrichten Push im Konto aktivieren.', 4000);
+      toast(subscribed ? `Erinnerung ${state.settings.leadMinutes} Min. vorher` : 'Gemerkt. Für Nachrichten aufs Handy die Benachrichtigungen im Konto aktivieren.', 4000);
     }
   } catch (e) {
     toast('Fehler: ' + e.message, 5000);
@@ -957,8 +987,8 @@ function scheduleLocalReminders() {
     localTimers.push(setTimeout(async () => {
       try {
         if (Notification.permission === 'granted') (await navigator.serviceWorker.ready).showNotification(r.title, { body: 'Beginnt gleich' + (r.info ? ' · ' + r.info : ''), icon: 'icons/icon-192.png' });
-        else toast(`⏰ ${r.title} beginnt gleich`, 10000);
-      } catch { toast(`⏰ ${r.title} beginnt gleich`, 10000); }
+        else toast(`${r.title} beginnt gleich`, 10000);
+      } catch { toast(`${r.title} beginnt gleich`, 10000); }
     }, due));
   }
 }
@@ -982,7 +1012,7 @@ async function main() {
   $('#refresh').addEventListener('click', refreshAll);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-  $('#view').innerHTML = '<div class="empty">Lade …</div>';
+  $('#view').innerHTML = skeleton(5);
   const [user] = await Promise.all([
     store.init((event) => {
       if (event === 'PASSWORD_RECOVERY') { state.recovery = true; render(); }
