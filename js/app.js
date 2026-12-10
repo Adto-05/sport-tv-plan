@@ -4,6 +4,7 @@ import { SPORTS, LEAGUES, SPORT_BY_ID, LEAGUE_BY_ID, SOURCE_LABEL } from '../sha
 import { SERVICES, COUNTRIES, SERVICE_BY_ID } from '../shared/services.js';
 import { RIGHTS } from '../shared/rights.js';
 import { broadcastsFor, availability } from '../shared/broadcast.js';
+import { loadStandings, loadResults, tableLeague, hasStandings } from './tables.js';
 import { loadTicker, renderTicker, externalTicker, hasOwnTicker } from './ticker.js';
 import { fetchLeague, fetchLeagueLive, BROWSER_SOURCES, LIVE_SOURCES, defaultWindow } from '../shared/sources.js';
 
@@ -269,7 +270,7 @@ function render() {
   $('#refresh').classList.toggle('hidden', needsLogin);
   if (state.recovery) return renderRecovery();
   if (needsLogin) return renderAuth();
-  ({ plan: renderPlan, favs: renderFavs, services: renderServices, account: renderAccount })[state.tab]();
+  ({ plan: renderPlan, favs: renderFavs, tables: renderTables, services: renderServices, account: renderAccount })[state.tab]();
 }
 
 function renderAuth() {
@@ -469,6 +470,61 @@ function renderDetails(ev, bcs) {
     <div class="small muted">Termin-Quelle: ${esc(src)}${r?.sources?.length ? ' · Rechte-Quellen: ' + r.sources.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${i + 1}</a>`).join(', ') : ''}</div>
     <div class="small muted">„Laut Rechtevergabe“ heißt: Der Sender hat die Rechte für diesen Sendeplatz. Kurzfristige Änderungen sind möglich.</div>
   </div>`;
+}
+
+// ------------------------------------------------------------------ Tabellen & Ergebnisse
+const tbl = { league: null, cache: new Map() };
+const normTeam = (n) => String(n || '').toLowerCase().replace(/\b(fc|sc|sv|vfb|vfl|tsg|1\.|bv|ac|cf|afc|fk)\b/g, '').replace(/[^a-z0-9äöüß]+/g, ' ').trim();
+const isFavTeam = (name) => (state.settings.favTeams || []).some((t) => normTeam(t) === normTeam(name));
+
+function toggleFavTeam(name) {
+  const list = state.settings.favTeams || [];
+  state.settings.favTeams = isFavTeam(name) ? list.filter((t) => normTeam(t) !== normTeam(name)) : [...list, name];
+  saveSettings();
+  toast(isFavTeam(name) ? `⭐ ${name} ist jetzt Lieblingsteam` : `${name} entfernt`);
+}
+
+async function renderTables() {
+  const ids = favLeagueIds().filter(tableLeague);
+  const v = $('#view');
+  if (!ids.length) {
+    v.innerHTML = `<h1>Tabellen</h1><div class="empty"><p>Wähle zuerst Ligen mit Mannschaften (z. B. Bundesliga, NBA, DEL) als Favoriten.</p><button class="btn btn-primary" data-goto="favs">⭐ Favoriten auswählen</button></div>`;
+    v.querySelector('[data-goto]').addEventListener('click', () => { state.tab = 'favs'; render(); });
+    return;
+  }
+  if (!ids.includes(tbl.league)) tbl.league = ids[0];
+  const id = tbl.league;
+  const chips = ids.map((x) => `<button class="chip ${x === id ? 'on' : ''}" data-tl="${x}">${SPORT_BY_ID[LEAGUE_BY_ID[x].sport]?.icon || ''} ${esc(LEAGUE_BY_ID[x].name)}</button>`).join('');
+  v.innerHTML = `<h1>Tabellen & Ergebnisse</h1><div class="chips">${chips}</div><div id="tblBody"><div class="empty">Lade …</div></div>`;
+  v.querySelectorAll('[data-tl]').forEach((b) => b.addEventListener('click', () => { tbl.league = b.dataset.tl; render(); }));
+  let c = tbl.cache.get(id);
+  if (!c || Date.now() - c.at > 5 * 60000) {
+    const [st, rs] = await Promise.allSettled([hasStandings(id) ? loadStandings(id) : Promise.resolve([]), loadResults(id)]);
+    c = { at: Date.now(), standings: st.status === 'fulfilled' ? st.value : null, results: rs.status === 'fulfilled' ? rs.value : null };
+    tbl.cache.set(id, c);
+  }
+  if (state.tab !== 'tables' || tbl.league !== id) return;
+  const sport = LEAGUE_BY_ID[id].sport;
+  const soccerLike = sport === 'fussball' || sport === 'handball' || LEAGUE_BY_ID[id].source.type === 'openliga';
+  const star = (team) => `<button class="tstar ${isFavTeam(team) ? 'on' : ''}" data-team="${esc(team)}" aria-label="Lieblingsteam">${isFavTeam(team) ? '★' : '☆'}</button>`;
+  let html = '';
+  html += '<h2>Letzte Ergebnisse (7 Tage)</h2>';
+  if (!c.results) html += '<p class="muted">Ergebnisse gerade nicht erreichbar.</p>';
+  else if (!c.results.length) html += '<p class="muted">Keine Spiele in den letzten 7 Tagen.</p>';
+  else html += `<div class="card results">${c.results.slice(0, 40).map((r) => `<div class="res ${isFavTeam(r.home) || isFavTeam(r.away) ? 'fav' : ''}"><span class="small muted">${dayFmt.format(new Date(r.start))}</span><span class="rh">${esc(r.home)}</span><b class="rs">${esc(r.sh)}:${esc(r.sa)}</b><span class="ra">${esc(r.away)}</span>${r.note ? `<span class="small muted">${esc(r.note)}</span>` : ''}</div>`).join('')}</div>`;
+  if (hasStandings(id)) {
+    html += '<h2>Tabelle</h2>';
+    if (!c.standings) html += '<p class="muted">Tabelle gerade nicht erreichbar.</p>';
+    else if (!c.standings.length) html += '<p class="muted">Für diesen Wettbewerb gibt es (noch) keine Tabelle.</p>';
+    for (const g of c.standings || []) {
+      html += `${g.name && c.standings.length > 1 ? `<h3>${esc(g.name)}</h3>` : ''}<div class="card tblwrap"><table class="table stand"><tr><th>#</th><th class="tl">Team</th><th>Sp</th>${soccerLike ? '<th>S</th><th>U</th><th>N</th><th>Diff</th><th>Pkt</th>' : '<th>S</th><th>N</th><th>%</th><th>GB</th>'}</tr>
+        ${g.rows.map((r) => `<tr class="${isFavTeam(r.team) ? 'fav' : ''}" ${r.color ? `style="--zone:${esc(r.color)}"` : ''} title="${esc(r.note || '')}"><td class="rk">${r.rank}</td><td class="tl">${star(r.team)} ${esc(r.team)}</td><td>${r.gp}</td>${soccerLike ? `<td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${esc(r.diff)}</td><td><b>${r.pts ?? ''}</b></td>` : `<td>${r.w}</td><td>${r.l}</td><td>${esc(r.pct ?? '')}</td><td>${esc(r.gb ?? '')}</td>`}</tr>`).join('')}
+      </table></div>`;
+    }
+    html += '<p class="small muted">☆ antippen, um ein Lieblingsteam zu markieren (für Tor- und Endstand-Benachrichtigungen). Daten: ESPN bzw. OpenLigaDB.</p>';
+  }
+  $('#tblBody').innerHTML = html;
+  $('#tblBody').querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', () => { toggleFavTeam(b.dataset.team); render(); }));
 }
 
 // ------------------------------------------------------------------ Liveticker-Fenster

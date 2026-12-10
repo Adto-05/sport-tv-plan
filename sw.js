@@ -1,7 +1,7 @@
 // Service Worker: Offline-Zwischenspeicher und Push-Benachrichtigungen
-const CACHE = 'stp-v9';
+const CACHE = 'stp-v10';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/config.js',
-  'shared/catalog.js', 'shared/services.js', 'shared/rights.js', 'shared/broadcast.js', 'shared/sources.js', 'js/ticker.js',
+  'shared/catalog.js', 'shared/services.js', 'shared/rights.js', 'shared/broadcast.js', 'shared/sources.js', 'js/ticker.js', 'js/tables.js',
   'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
