@@ -118,3 +118,18 @@ test('Ticker: ESPN-Fußball und OpenLigaDB', async () => {
   const o = oldbTickerItems({ goals: [{ matchMinute: 30, goalGetterName: 'Müller', scoreTeam1: 1, scoreTeam2: 0 }] });
   assert.equal(o[0].score, '1:0');
 });
+
+test('Morgen-Übersicht und Teamnamen', async () => {
+  const { digestFor } = await import('../scripts/digest-core.mjs');
+  const { sameTeam } = await import('../shared/teams.js');
+  assert.ok(sameTeam('Borussia Dortmund', 'Dortmund'));
+  assert.ok(!sameTeam('Bayern München', 'Borussia Dortmund'));
+  const evs = [
+    { id: 'a', league: 'ucl', sport: 'fussball', title: 'Borussia Dortmund – Inter', home: 'Borussia Dortmund', away: 'Inter', start: '2026-12-09T20:00:00Z', tv: [] },
+    { id: 'b', league: 'nba', sport: 'basketball', title: 'Lakers – Celtics', home: 'Lakers', away: 'Celtics', start: '2026-12-09T01:00:00Z', tv: [] },
+  ];
+  const rows = digestFor({ favLeagues: ['nba'], favTeams: ['Dortmund'], services: ['dazn'], countries: ['DE'] }, evs);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].e.id, 'a');
+  assert.match(rows[0].line, /21:00 Borussia Dortmund – Inter · DAZN/);
+});

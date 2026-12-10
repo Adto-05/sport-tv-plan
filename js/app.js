@@ -4,6 +4,7 @@ import { SPORTS, LEAGUES, SPORT_BY_ID, LEAGUE_BY_ID, SOURCE_LABEL } from '../sha
 import { SERVICES, COUNTRIES, SERVICE_BY_ID } from '../shared/services.js';
 import { RIGHTS } from '../shared/rights.js';
 import { broadcastsFor, availability } from '../shared/broadcast.js';
+import { sameTeam, isFavTeamIn } from '../shared/teams.js';
 import { loadStandings, loadResults, tableLeague, hasStandings } from './tables.js';
 import { loadTicker, renderTicker, externalTicker, hasOwnTicker } from './ticker.js';
 import { fetchLeague, fetchLeagueLive, BROWSER_SOURCES, LIVE_SOURCES, defaultWindow } from '../shared/sources.js';
@@ -232,7 +233,7 @@ async function loadReminders() {
 // ------------------------------------------------------------------ Filter
 function isFav(ev) {
   const s = state.settings;
-  return s.favSports.includes(ev.sport) || s.favLeagues.includes(ev.league);
+  return s.favSports.includes(ev.sport) || s.favLeagues.includes(ev.league) || (ev.home && (isFavTeam(ev.home) || isFavTeam(ev.away)));
 }
 
 function decorate(ev) {
@@ -474,12 +475,11 @@ function renderDetails(ev, bcs) {
 
 // ------------------------------------------------------------------ Tabellen & Ergebnisse
 const tbl = { league: null, cache: new Map() };
-const normTeam = (n) => String(n || '').toLowerCase().replace(/\b(fc|sc|sv|vfb|vfl|tsg|1\.|bv|ac|cf|afc|fk)\b/g, '').replace(/[^a-z0-9äöüß]+/g, ' ').trim();
-const isFavTeam = (name) => (state.settings.favTeams || []).some((t) => normTeam(t) === normTeam(name));
+const isFavTeam = (name) => isFavTeamIn(state.settings.favTeams, name);
 
 function toggleFavTeam(name) {
   const list = state.settings.favTeams || [];
-  state.settings.favTeams = isFavTeam(name) ? list.filter((t) => normTeam(t) !== normTeam(name)) : [...list, name];
+  state.settings.favTeams = isFavTeam(name) ? list.filter((t) => !sameTeam(t, name)) : [...list, name];
   saveSettings();
   toast(isFavTeam(name) ? `⭐ ${name} ist jetzt Lieblingsteam` : `${name} entfernt`);
 }
@@ -766,6 +766,10 @@ async function renderAccount() {
       <label class="field" style="max-width:260px"><span>Wie lange vorher erinnern?</span>
         <select class="input" id="lead">${[5, 10, 15, 30, 60, 120].map((m) => `<option value="${m}" ${state.settings.leadMinutes === m ? 'selected' : ''}>${m < 60 ? m + ' Minuten' : m / 60 + ' Stunde' + (m > 60 ? 'n' : '')}</option>`).join('')}</select></label>
       <p class="small muted">Die Nachricht kommt ungefähr zu diesem Zeitpunkt. Sie kann um einige Minuten schwanken, weil der kostenlose Zeitgeber von GitHub nicht ganz pünktlich ist.</p>
+      <label class="toggle"><input type="checkbox" id="digest" ${state.settings.digest ? 'checked' : ''}> ☀️ Morgens eine Übersicht: was heute bei deinen Favoriten läuft und wo (ca. 7:30 Uhr)</label>
+      <label class="toggle"><input type="checkbox" id="goalPush" ${state.settings.goalPush !== false ? 'checked' : ''}> ⚽ Tore und Endstand deiner Lieblingsteams</label>
+      <div class="small">Lieblingsteams: ${(state.settings.favTeams || []).length ? state.settings.favTeams.map((t) => `<span class="chip on">${esc(t)} <button class="chip-x" data-unteam="${esc(t)}" aria-label="entfernen">✕</button></span>`).join(' ') : '<span class="muted">noch keine. Im Tab „Tabellen“ beim Team auf ☆ tippen.</span>'}</div>
+      <p class="small muted">Tor-Nachrichten kommen mit etwa 10–20 Minuten Verzögerung, weil der kostenlose Zeitgeber nur alle 10 Minuten nachsieht. Für Fußball, US-Sport, DEL und Darts.</p>
     </div>
     <h2>Meine Erinnerungen (${upcoming.length})</h2>
     <div class="card">${upcoming.length ? upcoming.map((r) => `<div class="row"><span class="grow"><b>${esc(r.title)}</b><br><span class="small muted">${fullFmt.format(new Date(r.start_at))} Uhr${r.info ? ' · ' + esc(r.info) : ''}${r.sent_at ? ' · gesendet' : ''}</span></span><button class="btn btn-ghost" data-unrem="${esc(r.event_id)}">Entfernen</button></div>`).join('') : '<p class="muted">Noch keine. Tippe im Zeitplan auf 🔕 bei einem Spiel.</p>'}</div>
@@ -780,6 +784,9 @@ async function renderAccount() {
   $('#logout')?.addEventListener('click', async () => { await store.signOut(); state.tab = 'plan'; render(); });
   v.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => { state.settings.theme = b.dataset.theme; saveSettings(); render(); }));
   v.querySelectorAll('[data-fs]').forEach((b) => b.addEventListener('click', () => { state.settings.fontScale = Number(b.dataset.fs); saveSettings(); render(); }));
+  $('#digest')?.addEventListener('change', (e) => { state.settings.digest = e.target.checked; saveSettings(); toast(e.target.checked ? 'Morgen-Übersicht an (Benachrichtigungen müssen aktiv sein)' : 'Morgen-Übersicht aus'); });
+  $('#goalPush')?.addEventListener('change', (e) => { state.settings.goalPush = e.target.checked; saveSettings(); });
+  v.querySelectorAll('[data-unteam]').forEach((b) => b.addEventListener('click', () => { toggleFavTeam(b.dataset.unteam); render(); }));
   $('#lead').addEventListener('change', (e) => { state.settings.leadMinutes = Number(e.target.value); saveSettings(); toast('Gilt für neue Erinnerungen'); });
   $('#pushOn')?.addEventListener('click', async () => { await enablePush(); render(); });
   $('#pushOff')?.addEventListener('click', async () => {

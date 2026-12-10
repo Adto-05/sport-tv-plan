@@ -245,3 +245,5 @@ html[data-theme="light"] .toast { background: #14181f; color: #fff; }
 .res .ra { text-align: left; } .res .rh { text-align: right; }
 .res .rs { font-variant-numeric: tabular-nums; }
 .res.fav { font-weight: 700; }
+.chip-x { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0 0 4px; font-size: 12px; }
+.card .toggle { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; }

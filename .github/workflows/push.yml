@@ -23,9 +23,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --omit=dev
+      # Letzter bekannter Spielstand für Tor-Nachrichten (zwischen den Läufen gemerkt)
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: goal-state-${{ github.run_id }}
+          restore-keys: goal-state-
       - run: node scripts/send-push.mjs
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('.state/goals.json') != ''
+        with:
+          path: .state
+          key: goal-state-${{ github.run_id }}
